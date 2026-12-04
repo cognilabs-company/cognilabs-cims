@@ -265,3 +265,14 @@ export function scoreTone(score: number | null) {
   if (score >= 60) return 'var(--warning)'
   return 'var(--danger)'
 }
+
+const NO_AUDIO = /missing[\s_-]*(conversation[\s_-]*)?audio|no[\s_-]*conversation[\s_-]*audio|empty[\s_-]*(wav|audio|recording)/i
+
+/** A grading error as people read it: the backend's missing-conversation-audio error (an empty WAV that was never
+    sent to speech-to-text) gets a plain sentence, any other error is shown as the backend wrote it. */
+export function qualityErrorText(error: string | null | undefined) {
+  const text = error?.trim()
+  if (!text) return null
+  if (NO_AUDIO.test(text)) return tr('quality.error.no_audio', 'The recording has no conversation audio (the file is empty), so there was nothing to transcribe.')
+  return text
+}

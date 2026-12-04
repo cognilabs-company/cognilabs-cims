@@ -7,7 +7,6 @@ import {
   CalendarDays,
   CalendarPlus,
   ChevronRight,
-  CircleX,
   Check,
   ChevronDown,
   Download,
@@ -46,6 +45,7 @@ import { CustomerCallRecordings } from './CustomerCallRecordings'
 import { LEAD_TONES, LeadPanel, LeadPulse } from './LeadPulse'
 import { useCustomerCalls } from '../lib/customerCalls'
 import { CustomerStatusHistory } from './CustomerStatusHistory'
+import { DealAmountRow, RejectionPanel } from './LeadLifecycle'
 import { isRejectedStatus } from '../lib/rejection'
 import { CopyButton, StatusPill } from './CustomerFilters'
 import { RecallTimePicker } from './RecallTimePicker'
@@ -523,18 +523,11 @@ export function CustomerQuickView({
           </div>
         </section>
 
-        {/* why the lead was rejected */}
-        {rejected ? (
-          <section className="rounded-[14px] border border-[color-mix(in_srgb,var(--danger)_25%,transparent)] bg-[color-mix(in_srgb,var(--danger-dim)_60%,transparent)] px-3.5 py-3">
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] text-[var(--danger-text)] uppercase">
-              <CircleX size={13} /> {t('customers.reject.reason_title', 'Rejection reason')}
-            </p>
-            <p className={cn('mt-1.5 text-[13px] leading-[1.55] whitespace-pre-wrap', customer.rejection_reason ? 'text-[var(--foreground)]' : 'text-[var(--muted)] italic')}>
-              {customer.rejection_reason || t('customers.reject.no_reason', 'No reason was written (rejected before reasons became required).')}
-            </p>
-            {customer.rejected_at ? <p className="mt-1 text-[11.5px] text-[var(--muted)] tabular-nums">{formatNumericDateTime(customer.rejected_at)}</p> : null}
-          </section>
-        ) : null}
+        {/* why the lead was rejected, by whom and when */}
+        {rejected ? <RejectionPanel customer={customer} /> : null}
+
+        {/* won deal amount */}
+        <DealAmountRow value={customer.deal_amount} />
 
         {/* details */}
         <LeadPanel tone={LEAD_TONES.details} icon={Phone} title={t('customers.detail.contact', 'Contact')}>

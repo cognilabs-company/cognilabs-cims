@@ -7,6 +7,7 @@ import { CalendarField } from '../../../../shared/ui/calendar-field'
 import { SelectField } from '../../../../shared/ui/select-field'
 import { Switch } from '../../../../shared/ui/switch'
 import { getChannelLabel, getClientName, stageLabel, type FollowUpDraft, type FollowUpMode } from './chatUtils'
+import { FollowUpDiagnostics } from './FollowUpDiagnostics'
 import { ChannelGlyph, TgAvatar } from './TgParts'
 
 function Row({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
@@ -177,6 +178,8 @@ export function TgInfoPanel(props: TgInfoPanelProps) {
               </div>
             </div>
           ) : null}
+          {/* Why the AI follow-up was or was not sent; loads for the open conversation only. */}
+          <FollowUpDiagnostics key={conv.id} conversationId={conv.id} />
         </Section>
 
         {props.crmCustomerId || props.onDelete ? (

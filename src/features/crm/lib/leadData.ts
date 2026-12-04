@@ -35,6 +35,13 @@ export function formatDealAmount(value: number | string | null | undefined) {
   return Math.round(amount).toLocaleString('ru-RU').replace(/[\u00a0\u202f]/g, ' ')
 }
 
+/** A stored deal amount as a number, or null when the lead has none (null, empty, negative or not a number). */
+export function dealAmountOf(value: number | string | null | undefined) {
+  if (value === null || value === undefined || value === '') return null
+  const amount = typeof value === 'string' ? Number(value.replace(/\s/g, '')) : value
+  return Number.isFinite(amount) && amount >= 0 ? amount : null
+}
+
 export type PhoneDuplicate = { id: number | null; name: string; status: string | null }
 
 /** Reads /crm/dashboard/phone-check loosely: a list of matches, or a flag with an optional customer. */

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BadgeCheck, ChevronDown, FileText, Loader2, RefreshCw, Save, UserRound } from 'lucide-react'
+import { AlertTriangle, BadgeCheck, ChevronDown, FileText, Loader2, RefreshCw, Save, UserRound } from 'lucide-react'
 import { useLocale } from '../../../app/hooks/useLocale'
 import { getApiErrorMessage } from '../../../shared/lib/api-error'
 import { cn } from '../../../shared/lib/cn'
@@ -7,7 +7,7 @@ import { tashkentDayBound, telephonyQualityService, type CallQuality, type Quali
 import { useToast } from '../../../shared/toast/useToast'
 import { Switch } from '../../../shared/ui/switch'
 import { QualityReport, ScoreRing } from './CallQualityCard'
-import { formatDayTime, formatPhone, scoreTone } from './telephonyFormat'
+import { formatDayTime, formatPhone, qualityErrorText, scoreTone } from './telephonyFormat'
 
 type Filter = 'all' | 'completed' | 'pending' | 'processing' | 'failed'
 type Period = 'all' | '30' | '7'
@@ -30,6 +30,23 @@ function MiniScore({ label, score }: { label: string; score: number | null }) {
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: scoreTone(score) }} />
       <span className="max-w-[86px] truncate">{label}</span>
       <span className="font-semibold tabular-nums text-[var(--foreground)]">{score ?? '—'}</span>
+    </span>
+  )
+}
+
+/** The seller's place in the period's ranking, from the backend's `rank` ("—" when not ranked). */
+function RankBadge({ rank }: { rank: number | null }) {
+  const { t } = useLocale()
+  const tone = rank === 1
+    ? 'bg-[var(--warning-dim)] text-[var(--warning-text)]'
+    : rank !== null && rank <= 3 ? 'bg-[var(--blue-dim)] text-[var(--blue-text)]' : 'bg-[var(--muted-surface)] text-[var(--muted-strong)]'
+  return (
+    <span
+      className={cn('inline-flex h-6 min-w-[34px] shrink-0 items-center justify-center rounded-full px-1.5 text-[11.5px] font-bold tabular-nums', tone)}
+      title={rank === null ? t('quality.unranked', 'Not ranked') : t('quality.rank_n', 'Rank {{rank}}', { rank })}
+      data-i18n-skip="true"
+    >
+      {rank === null ? '—' : `#${rank}`}
     </span>
   )
 }
@@ -202,6 +219,16 @@ function GradedCall({ item }: { item: CallQuality }) {
 
   const working = item.status === 'pending' || item.status === 'processing'
   const who = item.customerName || (item.phone ? formatPhone(item.phone) : t('quality.call_n', 'Call #{{id}}', { id: item.callId }))
+  const failure = item.status === 'failed' || item.status === 'skipped' ? qualityErrorText(item.error) : null
+
+  /** What to say when the expanded call has no report: why it failed, that it is still working, or that it is not graded. */
+  const stateText = (quality: CallQuality) => {
+    const reason = qualityErrorText(quality.error)
+    if (quality.status === 'failed') return t('quality.failed', 'The grade could not be made{{reason}}.', { reason: reason ? `: ${reason.replace(/\.\s*$/, '')}` : '' })
+    if (quality.status === 'skipped') return reason ?? t('quality.skipped', 'This call was not graded (no recording or too short).')
+    if (quality.status === 'pending' || quality.status === 'processing') return t('quality.working', 'The AI is listening to the call and checking it against the scripts. This takes a minute or two.')
+    return reason ?? t('quality.none', 'Not graded yet. The AI checks the call script, the analysis of the client and the sales script.')
+  }
 
   return (
     <li className="rounded-[16px] bg-[var(--surface)] ring-1 ring-[var(--border)]">
@@ -214,6 +241,7 @@ function GradedCall({ item }: { item: CallQuality }) {
             {item.callStartedAt ? <span className="tabular-nums">{formatDayTime(item.callStartedAt)}</span> : null}
             {working ? <span className="font-semibold text-[var(--blue-text)]">{t('quality.status.working', 'Grading…')}</span> : null}
             {item.status === 'failed' ? <span className="font-semibold text-[var(--danger-text)]">{t('quality.status.failed', 'Failed')}</span> : null}
+            {failure ? <span className="max-w-full min-w-0 truncate text-[var(--danger-text)]" title={item.error ?? undefined}>{failure}</span> : null}
           </span>
         </span>
         <span className="hidden flex-wrap justify-end gap-1 sm:flex">
@@ -225,7 +253,7 @@ function GradedCall({ item }: { item: CallQuality }) {
       </button>
       {open ? (
         <div className="border-t border-[var(--border)] px-3.5 py-3.5">
-          {full ? (full.status === 'completed' ? <QualityReport quality={full} /> : <p className="text-[12.5px] text-[var(--muted)]">{full.error ?? t('quality.working', 'The AI is listening to the call and checking it against the scripts. This takes a minute or two.')}</p>) : <p className="flex items-center gap-2 text-[12.5px] text-[var(--muted)]"><Loader2 size={14} className="animate-spin" />{t('common.loading', 'Loading...')}</p>}
+          {full ? (full.status === 'completed' ? <QualityReport quality={full} /> : <p className={cn('text-[12.5px] break-words', full.status === 'failed' ? 'text-[var(--danger-text)]' : 'text-[var(--muted)]')} title={full.error ?? undefined}>{stateText(full)}</p>) : <p className="flex items-center gap-2 text-[12.5px] text-[var(--muted)]"><Loader2 size={14} className="animate-spin" />{t('common.loading', 'Loading...')}</p>}
         </div>
       ) : null}
     </li>
@@ -240,6 +268,8 @@ function periodRange(period: Period) {
 export function CallQualityPanel({ isCeo }: { isCeo: boolean }) {
   const { t } = useLocale()
   const [stats, setStats] = useState<QualityStats | null>(null)
+  const [statsError, setStatsError] = useState<string | null>(null)
+  const [statsKey, setStatsKey] = useState(0)
   const [items, setItems] = useState<CallQuality[] | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -248,14 +278,32 @@ export function CallQualityPanel({ isCeo }: { isCeo: boolean }) {
   const [error, setError] = useState<string | null>(null)
   const [period, setPeriod] = useState<Period>('all')
 
+  // A failure is shown (with Retry) instead of keeping tiles from an earlier load.
   useEffect(() => {
     let alive = true
     const range = periodRange(period)
     telephonyQualityService.stats(range)
-      .then((value) => { if (alive) setStats(value) })
-      .catch(() => undefined)
+      .then((value) => { if (alive) { setStats(value); setStatsError(null) } })
+      .catch((cause: unknown) => { if (alive) { setStats(null); setStatsError(getApiErrorMessage(cause)) } })
     return () => { alive = false }
-  }, [version, period])
+  }, [version, period, statsKey])
+
+  /** A new period starts empty: the tiles and the list never show the previous period's numbers while loading. */
+  function choosePeriod(next: Period) {
+    if (next === period) return
+    setPeriod(next)
+    setPage(1)
+    setStats(null)
+    setStatsError(null)
+    setItems(null)
+    setTotal(0)
+    setError(null)
+  }
+
+  function retryStats() {
+    setStatsError(null)
+    setStatsKey((value) => value + 1)
+  }
 
   useEffect(() => {
     let alive = true
@@ -289,9 +337,18 @@ export function CallQualityPanel({ isCeo }: { isCeo: boolean }) {
     <div className="space-y-4">
       <div role="radiogroup" aria-label={t('quality.period.label', 'Period')} className="flex w-fit gap-1 rounded-[13px] bg-[var(--muted-surface)] p-1">
         {periods.map(([value, label]) => (
-          <button key={value} type="button" role="radio" aria-checked={period === value} onClick={() => { setPeriod(value); setPage(1) }} className={cn('h-8 rounded-[10px] px-3 text-[12.5px] font-semibold transition-colors', period === value ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-[0_1px_3px_rgba(14,21,37,0.12)]' : 'text-[var(--muted-strong)] hover:text-[var(--foreground)]')}>{label}</button>
+          <button key={value} type="button" role="radio" aria-checked={period === value} onClick={() => choosePeriod(value)} className={cn('h-8 rounded-[10px] px-3 text-[12.5px] font-semibold transition-colors', period === value ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-[0_1px_3px_rgba(14,21,37,0.12)]' : 'text-[var(--muted-strong)] hover:text-[var(--foreground)]')}>{label}</button>
         ))}
       </div>
+      {statsError ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-[12px] bg-[var(--danger-dim)] px-3 py-2 text-[12.5px] text-[var(--danger-text)]">
+          <AlertTriangle size={14} className="shrink-0" />
+          <span className="min-w-0 flex-1 break-words">{t('quality.stats_failed', 'Could not load the grade statistics')}: {statsError}</span>
+          <button type="button" onClick={retryStats} className="inline-flex h-7 items-center gap-1 rounded-[9px] bg-[var(--surface)] px-2.5 text-[12px] font-semibold text-[var(--foreground)] ring-1 ring-[var(--border)] hover:bg-[var(--input-surface)]">
+            <RefreshCw size={12} />{t('common.retry', 'Retry')}
+          </button>
+        </div>
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Tile label={t('quality.avg_overall', 'Average grade')} score={stats?.average ?? null} hint={!stats ? undefined : stats.analyzed ? t('quality.graded_count', '{{count}} calls graded', { count: stats.analyzed }) : t('quality.no_analyses', 'No analyses yet')} />
         <Tile label={t('quality.group.call_script', 'Call script')} score={stats?.callScript ?? null} hint={t('quality.call_script_hint', 'Greeting, introduction, closing')} />
@@ -307,13 +364,21 @@ export function CallQualityPanel({ isCeo }: { isCeo: boolean }) {
           {!stats.bySeller.length ? (
             <p className="text-[12.5px] text-[var(--muted)]">{t('quality.no_analyses', 'No analyses yet')}</p>
           ) : (
-          <ul className="space-y-2">
+          <ul className="divide-y divide-[var(--border)]">
             {stats.bySeller.map((seller) => (
-              <li key={seller.userId ?? seller.name} className="flex items-center gap-3">
-                <span className="w-40 truncate text-[13px] font-medium text-[var(--foreground)]">{seller.name}</span>
-                <span className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--muted-surface)]"><span className="block h-full rounded-full" style={{ width: `${seller.average ?? 0}%`, background: scoreTone(seller.average) }} /></span>
-                <span className="w-10 text-right text-[12.5px] font-semibold tabular-nums" style={{ color: scoreTone(seller.average) }}>{seller.average ?? '—'}</span>
-                <span className="w-16 text-right text-[11.5px] text-[var(--muted)] tabular-nums">{t('quality.calls_n', '{{count}} calls', { count: seller.count })}</span>
+              <li key={seller.userId ?? seller.name} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0">
+                <RankBadge rank={seller.rank} />
+                <span className="w-32 min-w-0 sm:w-40">
+                  <span className="block truncate text-[13px] font-medium text-[var(--foreground)]">{seller.name}</span>
+                  <span className="block text-[11px] text-[var(--muted)] tabular-nums">{t('quality.calls_n', '{{count}} calls', { count: seller.count })}</span>
+                </span>
+                <span className="h-2 min-w-[64px] flex-1 overflow-hidden rounded-full bg-[var(--muted-surface)]" title={t('quality.avg_overall', 'Average grade')}><span className="block h-full rounded-full" style={{ width: `${seller.average ?? 0}%`, background: scoreTone(seller.average) }} /></span>
+                <span className="w-10 text-right text-[12.5px] font-semibold tabular-nums" style={{ color: scoreTone(seller.average) }} title={t('quality.avg_overall', 'Average grade')}>{seller.average ?? '—'}</span>
+                <span className="flex w-full flex-wrap gap-1 pl-[46px] lg:w-auto lg:pl-0">
+                  <MiniScore label={t('quality.group.call_script', 'Call script')} score={seller.callScript} />
+                  <MiniScore label={t('quality.group.analysis', 'Analysis')} score={seller.analysis} />
+                  <MiniScore label={t('quality.group.sales_script', 'Sales script')} score={seller.salesScript} />
+                </span>
               </li>
             ))}
           </ul>

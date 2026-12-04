@@ -21,6 +21,7 @@ const moduleRoutes: Array<[prefix: string, module: RbacModuleName]> = [
   ['/telephony', 'calls'],
   ['/call-quality', 'call_quality'],
   ['/projects', 'projects'],
+  ['/employee-tasks', 'employee_tasks'],
   ['/mindmap', 'mind_map'],
   ['/calendar', 'calendar'],
   ['/files', 'file_manager'],
@@ -86,6 +87,7 @@ function legacyModuleAccess(user: CurrentUser | null, module: RbacModuleName) {
     case 'calls':
       return canUseTelephony(user)
     case 'projects':
+    case 'employee_tasks':
     case 'developer_kpi':
     case 'mind_map':
     case 'calendar':
@@ -124,10 +126,14 @@ export function canAccessModule(user: CurrentUser | null, access: UserAccess | n
   return legacyModuleAccess(user, module)
 }
 
+/** Pages a second module also opens: /employee-tasks shows one's own tasks with projects.view alone. */
+const alsoOpenedBy: Record<string, RbacModuleName[]> = { employee_tasks: ['projects'] }
+
 /** Page guard: RBAC decides for pages that belong to a module, the old rules for the rest. */
 export function canOpenPath(user: CurrentUser | null, access: UserAccess | null | undefined, pathname: string) {
   const module = hasRbacAccess(access) ? moduleForPath(pathname, access) : null
-  return module ? canAccessModule(user, access, module, 'view') : null
+  if (!module) return null
+  return [module, ...(alsoOpenedBy[module] ?? [])].some((name) => canAccessModule(user, access, name, 'view'))
 }
 
 export function canReadManagedProjects(user: CurrentUser | null) {

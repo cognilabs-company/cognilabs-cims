@@ -55,9 +55,9 @@ export function VaultEditorDialog({ target, people, peopleLoading, saving, onClo
   const [submitted, setSubmitted] = useState(false)
 
   const onlyGrants = target?.mode === 'grants'
-  // The list API never carries the grants, so "who has access" reads GET /access-vault/{id} first.
-  // Until that answer is in, Save stays off: PUT /grants replaces the whole list and an empty list removes everyone.
-  const needsGrants = onlyGrants && item !== null && !item.granteesKnown
+  // "Who has access" always reads GET /access-vault/{id} first (granted_user_ids is the complete selection; another
+  // manager may have changed it). Until that answer is in, Save stays off: PUT /grants replaces the whole list.
+  const needsGrants = onlyGrants && item !== null
   const [grantsState, setGrantsState] = useState<'loading' | 'ready' | 'failed'>(needsGrants ? 'loading' : 'ready')
   const [grantsError, setGrantsError] = useState<string | null>(null)
   const [grantsAttempt, setGrantsAttempt] = useState(0)
@@ -87,6 +87,8 @@ export function VaultEditorDialog({ target, people, peopleLoading, saving, onClo
 
   const grantsBlocked = onlyGrants && grantsState !== 'ready'
   const removesEveryone = onlyGrants && grantsState === 'ready' && grantees.length === 0 && initialGrantees.length > 0
+  // {"user_ids": []} revokes every direct grant: it takes a second, explicit press.
+  const [confirmedEmpty, setConfirmedEmpty] = useState(false)
   const creating = target?.mode === 'create'
   const titleError = submitted && !title.trim() ? t('vault.editor.title_required', 'Give the access a name.') : null
   const secretError = submitted && creating && !secret ? t('vault.editor.secret_required', 'Enter the password or key.') : null
@@ -94,6 +96,10 @@ export function VaultEditorDialog({ target, people, peopleLoading, saving, onClo
   function submit() {
     setSubmitted(true)
     if (grantsBlocked) return
+    if (removesEveryone && !confirmedEmpty) {
+      setConfirmedEmpty(true)
+      return
+    }
     if (!onlyGrants && (!title.trim() || (creating && !secret))) return
     onSave({
       title: title.trim(),
@@ -120,7 +126,9 @@ export function VaultEditorDialog({ target, people, peopleLoading, saving, onClo
       footer={(
         <>
           <Button variant="secondary" onClick={onClose}>{t('common.cancel', 'Cancel')}</Button>
-          <Button onClick={submit} loading={saving} disabled={grantsBlocked}>{creating ? t('vault.editor.create', 'Save access') : t('common.save', 'Save')}</Button>
+          <Button onClick={submit} loading={saving} disabled={grantsBlocked} variant={removesEveryone && confirmedEmpty ? 'danger' : 'primary'}>
+            {creating ? t('vault.editor.create', 'Save access') : removesEveryone && confirmedEmpty ? t('vault.grants.remove_all_confirm', 'Yes, remove everyone') : t('common.save', 'Save')}
+          </Button>
         </>
       )}
     >
@@ -193,11 +201,13 @@ export function VaultEditorDialog({ target, people, peopleLoading, saving, onClo
               </div>
             ) : null}
             {removesEveryone ? (
-              <p className="mb-2 rounded-[10px] border border-[var(--warning-border)] bg-[var(--warning-dim)] px-3 py-2 text-[12px] leading-[1.5] text-[var(--warning-text)]">
-                {t('vault.grants.remove_all_warning', 'Nobody is ticked: saving removes access for everyone except managers.')}
+              <p role={confirmedEmpty ? 'alert' : undefined} className={cn('mb-2 rounded-[10px] border px-3 py-2 text-[12px] leading-[1.5]', confirmedEmpty ? 'border-[var(--danger-border)] bg-[var(--danger-dim)] text-[var(--danger-text)]' : 'border-[var(--warning-border)] bg-[var(--warning-dim)] text-[var(--warning-text)]')}>
+                {confirmedEmpty
+                  ? t('vault.grants.remove_all_confirm_text', 'Press “Yes, remove everyone” to take this access away from all {{count}} people. Managers keep it.', { count: initialGrantees.length })
+                  : t('vault.grants.remove_all_warning', 'Nobody is ticked: saving removes access for everyone except managers.')}
               </p>
             ) : null}
-            {grantsBlocked ? null : <PeoplePicker people={people} selected={grantees} onChange={setGrantees} loading={peopleLoading} />}
+            {grantsBlocked ? null : <PeoplePicker people={people} selected={grantees} onChange={(ids) => { setGrantees(ids); setConfirmedEmpty(false) }} loading={peopleLoading} />}
           </div>
         )}
       </form>

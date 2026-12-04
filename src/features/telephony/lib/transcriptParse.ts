@@ -113,3 +113,28 @@ export function speakerNumbers(speakers: Array<string | null>): Map<string, numb
   const shift = [...raw.values()].some((value) => value === 0) ? 1 : 0
   return new Map([...raw].map(([speaker, value]) => [speaker, value + shift]))
 }
+
+/** "unknown" / "SPEAKER_UNKNOWN": the backend's placeholder for "nobody knows who", not a person. */
+const PLACEHOLDER = /^(speaker[\s_-]*)?(unknown|none|null)$/i
+
+/** Neutral numbers for a talk whose roles are not known (the audio was not separated, or no roles came back):
+    generic labels keep their own number, any other label ("Operator", "Клиент", a name) gets the next free number
+    in the order it first speaks. Nobody is called operator or customer. */
+export function neutralSpeakerNumbers(speakers: Array<string | null>): Map<string, number> {
+  const real = speakers.filter((speaker): speaker is string => Boolean(speaker && !PLACEHOLDER.test(speaker.trim())))
+  const numbers = speakerNumbers(real)
+  const used = new Set(numbers.values())
+  let next = 1
+  for (const speaker of real) {
+    if (numbers.has(speaker)) continue
+    while (used.has(next)) next += 1
+    numbers.set(speaker, next)
+    used.add(next)
+  }
+  return numbers
+}
+
+/** The same turns with every side neutral (no seller / client colours or talk share). */
+export function neutralSides<T extends { side: Side }>(turns: T[]): T[] {
+  return turns.map((turn) => (turn.side === 'other' ? turn : { ...turn, side: 'other' }))
+}

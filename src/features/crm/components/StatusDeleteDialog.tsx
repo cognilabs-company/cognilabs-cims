@@ -6,6 +6,9 @@ import { getApiErrorMessage, getApiErrorStatus } from '../../../shared/lib/api-e
 import { Button } from '../../../shared/ui/button'
 import { Dialog } from '../../../shared/ui/dialog'
 import { SelectField } from '../../../shared/ui/select-field'
+import { isRejectedStatus } from '../lib/rejection'
+import { useRejectionReason } from '../lib/useRejectionReason'
+import { RejectReasonDialog } from './RejectReasonDialog'
 
 /** What the dialog needs from a CRM (main or outbound). */
 export type StatusDeleteApi = {
@@ -43,6 +46,8 @@ export function StatusDeleteDialog({ status, statuses, api, onClose, onDeleted, 
   const [error, setError] = useState<string | null>(null)
   // System statuses: first try a plain delete without touching customers.
   const [directTried, setDirectTried] = useState(false)
+  // Moving customers into "rejected" needs the reason why (the backend refuses it without one).
+  const { ask: askRejectionReason, request: rejectionRequest, resolve: resolveRejection } = useRejectionReason()
 
   const replacements = useMemo(
     () => statuses.filter((item) => item.id !== status.id && item.is_active).sort((a, b) => a.order - b.order),
@@ -103,15 +108,22 @@ export function StatusDeleteDialog({ status, statuses, api, onClose, onDeleted, 
       if (count > 0) {
         if (!target) throw new Error(t('status_delete.pick_target', 'Choose where to move the customers.'))
         const customers = usage?.customers ?? []
+        // One reason for the whole move; cancelling the question cancels the move.
+        let rejectionReason: string | null = null
+        if (isRejectedStatus(target)) {
+          rejectionReason = await askRejectionReason(t('status_delete.reject_name', '{{count}} customer(s)', { count: customers.length }))
+          if (!rejectionReason) return
+        }
         setProgress({ done: 0, total: customers.length })
         const failed: string[] = []
         // A few at a time, so a big status does not flood the API.
         for (let index = 0; index < customers.length; index += 5) {
           const chunk = customers.slice(index, index + 5)
           const results = await Promise.allSettled(chunk.map((customer) => {
+            // Only `status` (+ the reason): never a second, possibly conflicting `customer_status`.
             const formData = new FormData()
             formData.append('status', target)
-            formData.append('customer_status', target)
+            if (rejectionReason) formData.append('rejection_reason', rejectionReason)
             return api.patchCustomer(customer.id, formData)
           }))
           results.forEach((result, position) => {
@@ -151,81 +163,84 @@ export function StatusDeleteDialog({ status, statuses, api, onClose, onDeleted, 
   const targetLabel = replacements.find((item) => item.name === target)?.display_name ?? target
 
   return (
-    <Dialog
-      open
-      onClose={busy ? () => {} : onClose}
-      tone="danger"
-      title={t('status_delete.title', 'Delete status “{{name}}”', { name: status.display_name })}
-      description={t('status_delete.description', 'Customers with this status are moved to another status first, then the status is deleted.')}
-      headerIcon={<TrashIcon size={18} weight="duotone" />}
-      footer={(
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={busy}>{t('common.cancel', 'Cancel')}</Button>
-          {(status.is_system || error) && status.is_active ? (
-            <Button variant="secondary" onClick={() => void deactivate()} disabled={busy}>{t('status_delete.deactivate', 'Make inactive')}</Button>
-          ) : null}
-          <Button variant="danger" onClick={() => void run()} loading={busy} disabled={!usage || (moveFirst && !target)}>
-            {moveFirst ? t('status_delete.move_and_delete', 'Move {{count}} and delete', { count }) : t('status_delete.delete', 'Delete status')}
-          </Button>
-        </>
-      )}
-    >
-      <div className="space-y-3.5">
-        {status.is_system ? (
-          <p className="flex items-start gap-2 rounded-[12px] bg-[var(--warning-dim)] px-3 py-2.5 text-[12.5px] leading-snug text-[var(--warning-text)]">
-            <WarningIcon size={16} weight="duotone" className="mt-px shrink-0" />
-            {t('status_delete.system', 'This is a system status. The backend may refuse to delete it — then make it inactive instead.')}
-          </p>
-        ) : null}
-
-        {!usage ? (
-          <span className="skeleton block h-16 rounded-[12px]" />
-        ) : count === 0 || !moveFirst ? (
-          <p className="rounded-[12px] bg-[var(--muted-surface)] px-3.5 py-3 text-[13px] text-[var(--muted-strong)]">
-            {count > 0
-              ? t('status_delete.system_first', '{{count}} customer(s) have this status. First we try to delete it as is; if the backend refuses, you can move them or make the status inactive.', { count })
-              : usageError
-              ? t('status_delete.count_unknown', 'Could not check which customers have this status ({{message}}). You can still try to delete it.', { message: usageError })
-              : t('status_delete.no_customers', 'No customers have this status — it can be deleted right away.')}
-          </p>
-        ) : (
-          <div className="space-y-3 rounded-[12px] border border-[var(--border)] p-3.5">
-            <p className="text-[13px] text-[var(--foreground)]">
-              {t('status_delete.has_customers', '{{count}} customer(s) have this status', { count })}
-              {usage.archived ? <span className="text-[var(--muted)]"> · {t('status_delete.archived', '{{count}} archived', { count: usage.archived })}</span> : null}
-            </p>
-            {replacements.length === 0 ? (
-              <p className="text-[12.5px] text-[var(--danger-text)]">{t('status_delete.no_target', 'There is no other active status to move them to. Create one first.')}</p>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="rounded-full px-2.5 py-1 text-[12px] font-semibold text-white" style={{ background: status.color || '#64748b' }}>{status.display_name}</span>
-                <ArrowRightIcon size={15} className="text-[var(--muted)]" />
-                <div className="min-w-[200px] flex-1">
-                  <SelectField
-                    value={target}
-                    onValueChange={setTarget}
-                    options={replacements.map((item) => ({ value: item.name, label: item.display_name || item.name, color: item.color || undefined }))}
-                    aria-label={t('status_delete.target', 'Move to')}
-                    disabled={busy}
-                  />
-                </div>
-              </div>
-            )}
-            {progress ? (
-              <div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-[var(--muted-surface)]">
-                  <div className="h-full rounded-full bg-[var(--primary)] transition-[width]" style={{ width: `${(progress.done / Math.max(1, progress.total)) * 100}%` }} />
-                </div>
-                <p className="mt-1 text-[11.5px] text-[var(--muted)] tabular-nums">
-                  {t('status_delete.moving', 'Moving to “{{target}}”: {{done}} / {{total}}', { target: targetLabel, done: progress.done, total: progress.total })}
-                </p>
-              </div>
+    <>
+      <Dialog
+        open
+        onClose={busy ? () => {} : onClose}
+        tone="danger"
+        title={t('status_delete.title', 'Delete status “{{name}}”', { name: status.display_name })}
+        description={t('status_delete.description', 'Customers with this status are moved to another status first, then the status is deleted.')}
+        headerIcon={<TrashIcon size={18} weight="duotone" />}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={onClose} disabled={busy}>{t('common.cancel', 'Cancel')}</Button>
+            {(status.is_system || error) && status.is_active ? (
+              <Button variant="secondary" onClick={() => void deactivate()} disabled={busy}>{t('status_delete.deactivate', 'Make inactive')}</Button>
             ) : null}
-          </div>
+            <Button variant="danger" onClick={() => void run()} loading={busy} disabled={!usage || (moveFirst && !target)}>
+              {moveFirst ? t('status_delete.move_and_delete', 'Move {{count}} and delete', { count }) : t('status_delete.delete', 'Delete status')}
+            </Button>
+          </>
         )}
+      >
+        <div className="space-y-3.5">
+          {status.is_system ? (
+            <p className="flex items-start gap-2 rounded-[12px] bg-[var(--warning-dim)] px-3 py-2.5 text-[12.5px] leading-snug text-[var(--warning-text)]">
+              <WarningIcon size={16} weight="duotone" className="mt-px shrink-0" />
+              {t('status_delete.system', 'This is a system status. The backend may refuse to delete it — then make it inactive instead.')}
+            </p>
+          ) : null}
 
-        {error ? <p role="alert" className="rounded-[12px] bg-[var(--danger-dim)] px-3.5 py-2.5 text-[12.5px] leading-snug text-[var(--danger-text)]">{error}</p> : null}
-      </div>
-    </Dialog>
+          {!usage ? (
+            <span className="skeleton block h-16 rounded-[12px]" />
+          ) : count === 0 || !moveFirst ? (
+            <p className="rounded-[12px] bg-[var(--muted-surface)] px-3.5 py-3 text-[13px] text-[var(--muted-strong)]">
+              {count > 0
+                ? t('status_delete.system_first', '{{count}} customer(s) have this status. First we try to delete it as is; if the backend refuses, you can move them or make the status inactive.', { count })
+                : usageError
+                ? t('status_delete.count_unknown', 'Could not check which customers have this status ({{message}}). You can still try to delete it.', { message: usageError })
+                : t('status_delete.no_customers', 'No customers have this status — it can be deleted right away.')}
+            </p>
+          ) : (
+            <div className="space-y-3 rounded-[12px] border border-[var(--border)] p-3.5">
+              <p className="text-[13px] text-[var(--foreground)]">
+                {t('status_delete.has_customers', '{{count}} customer(s) have this status', { count })}
+                {usage.archived ? <span className="text-[var(--muted)]"> · {t('status_delete.archived', '{{count}} archived', { count: usage.archived })}</span> : null}
+              </p>
+              {replacements.length === 0 ? (
+                <p className="text-[12.5px] text-[var(--danger-text)]">{t('status_delete.no_target', 'There is no other active status to move them to. Create one first.')}</p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="rounded-full px-2.5 py-1 text-[12px] font-semibold text-white" style={{ background: status.color || '#64748b' }}>{status.display_name}</span>
+                  <ArrowRightIcon size={15} className="text-[var(--muted)]" />
+                  <div className="min-w-[200px] flex-1">
+                    <SelectField
+                      value={target}
+                      onValueChange={setTarget}
+                      options={replacements.map((item) => ({ value: item.name, label: item.display_name || item.name, color: item.color || undefined }))}
+                      aria-label={t('status_delete.target', 'Move to')}
+                      disabled={busy}
+                    />
+                  </div>
+                </div>
+              )}
+              {progress ? (
+                <div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-[var(--muted-surface)]">
+                    <div className="h-full rounded-full bg-[var(--primary)] transition-[width]" style={{ width: `${(progress.done / Math.max(1, progress.total)) * 100}%` }} />
+                  </div>
+                  <p className="mt-1 text-[11.5px] text-[var(--muted)] tabular-nums">
+                    {t('status_delete.moving', 'Moving to “{{target}}”: {{done}} / {{total}}', { target: targetLabel, done: progress.done, total: progress.total })}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          {error ? <p role="alert" className="rounded-[12px] bg-[var(--danger-dim)] px-3.5 py-2.5 text-[12.5px] leading-snug text-[var(--danger-text)]">{error}</p> : null}
+        </div>
+      </Dialog>
+      <RejectReasonDialog key={rejectionRequest?.id ?? 'none'} request={rejectionRequest} onResolve={resolveRejection} />
+    </>
   )
 }

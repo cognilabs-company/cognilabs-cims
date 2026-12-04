@@ -24,7 +24,9 @@ export type BotCandidate = {
   recipientId: number | null
   isRecipient: boolean
   deliveryStatus: DeliveryStatus
-  telegramReady: boolean
+  /** Has a linked Telegram chat (pressed Start). null = unknown: the backend sent neither telegram_ready nor chat_id,
+      so the UI must not block adding them (the backend answers with a clear error if they really have not started). */
+  telegramReady: boolean | null
 }
 
 /** What the bot-recipient UI needs from a service. */
@@ -79,6 +81,14 @@ export function normalizeRecipient(raw: unknown): BotRecipient | null {
   }
 }
 
+/** telegram_ready when sent; otherwise whether chat_id is set (an explicit null means not linked); unknown when neither is sent. */
+function readinessOf(data: Dict): boolean | null {
+  const ready = bool(data.telegram_ready)
+  if (ready !== null) return ready
+  if ('chat_id' in data) return Boolean(num(data.chat_id) ?? str(data.chat_id))
+  return null
+}
+
 export function normalizeCandidate(raw: unknown): BotCandidate | null {
   const data = asDict(raw)
   const userId = num(data.user_id ?? data.id)
@@ -90,7 +100,7 @@ export function normalizeCandidate(raw: unknown): BotCandidate | null {
     recipientId: num(data.recipient_id),
     isRecipient: data.is_recipient === true,
     deliveryStatus: deliveryOf(data.delivery_status),
-    telegramReady: data.telegram_ready === true || (data.telegram_ready === undefined && Boolean(num(data.chat_id) ?? str(data.chat_id))),
+    telegramReady: readinessOf(data),
   }
 }
 

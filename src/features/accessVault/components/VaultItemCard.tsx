@@ -103,10 +103,14 @@ export function VaultItemCard({ item, secret, revealing, canManage, onReveal, on
         ) : null}
         <div className="flex items-center gap-2 rounded-[11px] bg-[var(--muted-surface)] py-1 pr-1 pl-3">
           <span className="w-14 shrink-0 text-[11.5px] text-[var(--muted)]">{t('vault.card.password', 'Password')}</span>
-          <span className={cn('min-w-0 flex-1 truncate font-mono text-[12.5px]', secret ? 'text-[var(--foreground)]' : 'tracking-[0.18em] text-[var(--muted-strong)]')}>
-            {secret ?? '••••••••••'}
-          </span>
-          {item.canReveal ? (
+          {item.hasSecret === false && !secret ? (
+            <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--muted)] italic">{t('vault.card.no_secret', 'No password saved')}</span>
+          ) : (
+            <span className={cn('min-w-0 flex-1 truncate font-mono text-[12.5px]', secret ? 'text-[var(--foreground)]' : 'tracking-[0.18em] text-[var(--muted-strong)]')}>
+              {secret ?? '••••••••••'}
+            </span>
+          )}
+          {item.hasSecret === false && !secret ? null : item.canReveal ? (
             <>
               <button
                 type="button"

@@ -476,6 +476,11 @@ function normalizeOpenCard(card: ApiCardRecord): UserOpenCardRecord {
   }
 }
 
+/** A card of a cross-board list (CardListItemResponse: project, board and status names included). */
+export function cardListItemFromApi(raw: unknown): UserOpenCardRecord {
+  return normalizeOpenCard((raw && typeof raw === 'object' ? raw : {}) as ApiCardRecord)
+}
+
 function normalizeBoardFiles(files?: ApiCardImage[] | null) {
   return Array.isArray(files)
     ? files.map((file) => ({

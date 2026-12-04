@@ -1,12 +1,13 @@
-import { useMemo, useState, type CSSProperties } from 'react'
-import { ArrowRight, ChevronDown, History, Loader2, RotateCw, UserRound } from 'lucide-react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { ArrowRight, ChevronDown, History, Info, Loader2, RotateCw, UserRound } from 'lucide-react'
 import { useLocale } from '../../../app/hooks/useLocale'
 import { useAsyncData } from '../../../shared/hooks/useAsyncData'
 import { cn } from '../../../shared/lib/cn'
-import { formatNumericDateTime } from '../../../shared/lib/format'
 import { useCrmScope } from '../lib/crmScope'
-import { formatSpan, normalizeStatusHistory, timePerStatus } from '../lib/statusHistory'
+import { isRejectedStatus } from '../lib/rejection'
+import { formatSpan, liveDurationMs, normalizeStatusHistory, timePerStatus } from '../lib/statusHistory'
 import { statusIconFor } from '../lib/statusIcon'
+import { formatTashkentDateTime } from '../lib/tashkentTime'
 import type { QuickStatusChoice } from './CustomerQuickView'
 
 const statusKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -14,9 +15,13 @@ const FALLBACK_COLOR = '#8A90A2'
 /** Steps shown before "Show all". */
 const COLLAPSED_STEPS = 4
 
+/** How often the open step's duration is refreshed. */
+const TICK_MS = 30_000
+
 /**
  * Lead status history: which status it moved from and to, who moved it, and how long it stayed in
- * each one — plus a bar of the total time per status.
+ * each one — plus a bar of the total time per status. Times are on the Tashkent clock; each step is timed from
+ * its own entered / left time, and the current one keeps counting.
  */
 export function CustomerStatusHistory({ customerId, currentStatus, statusChoices }: {
   customerId: number
@@ -27,9 +32,25 @@ export function CustomerStatusHistory({ customerId, currentStatus, statusChoices
   const { t } = useLocale()
   const { service } = useCrmScope()
   const [expanded, setExpanded] = useState(false)
-  const query = useAsyncData(() => service.statusHistory(customerId), [customerId, currentStatus], { enabled: customerId > 0 })
-  const steps = useMemo(() => normalizeStatusHistory(query.data), [query.data])
-  const totals = useMemo(() => timePerStatus(steps), [steps])
+  const query = useAsyncData(
+    () => service.statusHistory(customerId).then((data) => ({ data, receivedAt: Date.now() })),
+    [customerId, currentStatus],
+    { enabled: customerId > 0 },
+  )
+  const history = useMemo(() => (query.data ? normalizeStatusHistory(query.data.data, query.data.receivedAt) : null), [query.data])
+  const steps = useMemo(() => history?.steps ?? [], [history])
+  const live = steps.some((step) => step.current)
+
+  // The open step keeps growing while the card is open.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!live) return
+    const timer = window.setInterval(() => setNow(Date.now()), TICK_MS)
+    return () => window.clearInterval(timer)
+  }, [live])
+  const clock = Math.max(now, query.data?.receivedAt ?? 0)
+
+  const totals = history ? timePerStatus(history, clock) : []
   const totalMs = totals.reduce((sum, item) => sum + item.ms, 0)
 
   const unit = {
@@ -98,6 +119,13 @@ export function CustomerStatusHistory({ customerId, currentStatus, statusChoices
               const to = look(step.to)
               const from = step.from ? look(step.from) : null
               const last = index === visible.length - 1
+              const oldest = step.id === steps[0]?.id
+              const approximate = oldest && Boolean(history?.startAdjusted)
+              const entered = formatTashkentDateTime(step.enteredAt)
+              const range = step.leftAt !== null
+                ? `${entered} → ${formatTashkentDateTime(step.leftAt)}`
+                : `${entered} → ${t('customers.history.now', 'now')}`
+              const reason = isRejectedStatus(step.to) ? step.rejectionReason : null
               return (
                 <li key={step.id} className="relative flex gap-3 pb-3 last:pb-0">
                   {!last ? <span className="absolute top-7 bottom-0 left-[13px] w-px bg-[var(--border)]" aria-hidden="true" /> : null}
@@ -117,9 +145,24 @@ export function CustomerStatusHistory({ customerId, currentStatus, statusChoices
                       <span className="truncate font-semibold text-[var(--foreground)]">{to.label}</span>
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-[var(--muted)]">
-                      <span className="tabular-nums">{formatNumericDateTime(step.at)}</span>
-                      {step.by ? <span className="inline-flex min-w-0 items-center gap-1"><UserRound size={11} className="shrink-0" /><span className="truncate">{step.by}</span></span> : null}
+                      <span
+                        className="tabular-nums"
+                        title={approximate ? `${range} · ${t('customers.history.approximate', 'approximate start time')}` : `${range} (${t('customers.lifecycle.tashkent_time', 'Tashkent time')})`}
+                      >
+                        {approximate ? '≈ ' : ''}{entered}
+                      </span>
+                      <span className="inline-flex min-w-0 items-center gap-1">
+                        <UserRound size={11} className="shrink-0" />
+                        {step.by
+                          ? <span className="truncate">{step.by}</span>
+                          : <span className="truncate text-[var(--caption)]">{t('customers.history.unknown_actor', 'Unknown')}</span>}
+                      </span>
                     </div>
+                    {reason ? (
+                      <p className="mt-1 line-clamp-2 text-[11.5px] leading-snug text-[var(--muted-strong)]" title={reason}>
+                        {t('customers.history.reason', 'Reason: {{reason}}', { reason })}
+                      </p>
+                    ) : null}
                   </div>
                   <span
                     className={cn(
@@ -128,12 +171,19 @@ export function CustomerStatusHistory({ customerId, currentStatus, statusChoices
                     )}
                     title={step.current ? t('customers.history.in_status_now', 'In this status for') : t('customers.history.stayed', 'Stayed in this status')}
                   >
-                    {step.current ? `${t('customers.history.now', 'now')} · ` : ''}{formatSpan(step.durationMs, unit)}
+                    {step.current ? `${t('customers.history.now', 'now')} · ` : ''}{formatSpan(history ? liveDurationMs(step, history, clock) : step.durationMs, unit)}
                   </span>
                 </li>
               )
             })}
           </ol>
+
+          {history?.startAdjusted ? (
+            <p className="mt-2 flex items-start gap-1.5 text-[11.5px] leading-snug text-[var(--muted)]">
+              <Info size={12} className="mt-px shrink-0" />
+              {t('customers.history.start_adjusted', 'The start time of the earliest step is approximate.')}
+            </p>
+          ) : null}
 
           {ordered.length > COLLAPSED_STEPS ? (
             <button type="button" onClick={() => setExpanded((open) => !open)} className="mt-2 inline-flex items-center gap-0.5 text-[12px] font-semibold text-[var(--primary)]">

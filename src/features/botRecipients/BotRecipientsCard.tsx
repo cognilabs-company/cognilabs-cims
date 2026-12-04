@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  ArrowClockwiseIcon, MagnifyingGlassIcon, PaperPlaneTiltIcon, PlusIcon, TrashIcon, UsersThreeIcon, WarningCircleIcon, XCircleIcon,
+  ArrowClockwiseIcon, ArrowSquareOutIcon, MagnifyingGlassIcon, PaperPlaneTiltIcon, PlusIcon, TrashIcon, UsersThreeIcon, WarningCircleIcon, XCircleIcon,
 } from '@phosphor-icons/react'
 import { useLocale } from '../../app/hooks/useLocale'
 import type { BotCandidate, BotRecipient, BotRecipientsApi } from '../../shared/api/services/botRecipients'
@@ -10,7 +10,7 @@ import { formatShortMonthDayTime } from '../../shared/lib/format'
 import { useToast } from '../../shared/toast/useToast'
 import { Button } from '../../shared/ui/button'
 import { Switch } from '../../shared/ui/switch'
-import { apiDetailText, apiStatusOf, settingsCard, telegramStatusOf, useDeliveryMeta } from './lib'
+import { apiDetailText, apiStatusOf, isNotStartedError, needsBotStart, settingsCard, telegramStatusOf, useDeliveryMeta } from './lib'
 
 type Props = {
   api: BotRecipientsApi
@@ -84,6 +84,10 @@ export function BotRecipientsCard({ api, botName, title, copy, onChange, hint }:
     showToast({ title: apiStatusOf(error) === 403 ? copy.forbidden : fallback, description: apiDetailText(error) || undefined, tone: 'error' })
   }
 
+  function showBlocked(name: string) {
+    showToast({ title: t('botrecipients.blocked_text', '{{name}} has blocked the bot', { name }), description: t('botrecipients.blocked_hint', 'They need to unblock @{{bot}} in Telegram.', { bot: botName }), tone: 'error' })
+  }
+
   async function add(candidate: BotCandidate) {
     setAdding(candidate.userId)
     setNeedsStart(null)
@@ -93,7 +97,9 @@ export function BotRecipientsCard({ api, botName, title, copy, onChange, hint }:
       await refresh()
       setCandidatesKey((key) => key + 1)
     } catch (error) {
-      if (apiStatusOf(error) === 422 && telegramStatusOf(error) !== 'blocked') setNeedsStart(candidate.name)
+      // The Start banner only when the error really says so; other errors (other 422s too) show their own message.
+      if (isNotStartedError(error)) setNeedsStart(candidate.name)
+      else if (telegramStatusOf(error) === 'blocked') showBlocked(candidate.name)
       else failToast(error, t('botrecipients.add_failed', 'Could not add the employee'))
     } finally {
       setAdding(null)
@@ -119,9 +125,8 @@ export function BotRecipientsCard({ api, botName, title, copy, onChange, hint }:
       await api.test(recipient.id)
       showToast({ title: t('botrecipients.test_sent', 'Test message sent to {{name}}', { name: recipient.name }), tone: 'success' })
     } catch (error) {
-      const telegram = telegramStatusOf(error)
-      if (telegram === 'not_started') setNeedsStart(recipient.name)
-      else if (telegram === 'blocked') showToast({ title: t('botrecipients.blocked_text', '{{name}} has blocked the bot', { name: recipient.name }), description: t('botrecipients.blocked_hint', 'They need to unblock @{{bot}} in Telegram.', { bot: botName }), tone: 'error' })
+      if (isNotStartedError(error)) setNeedsStart(recipient.name)
+      else if (telegramStatusOf(error) === 'blocked') showBlocked(recipient.name)
       else failToast(error, t('botrecipients.test_failed', 'The test message was not delivered'))
     } finally {
       setBusyId(null)
@@ -192,7 +197,10 @@ export function BotRecipientsCard({ api, botName, title, copy, onChange, hint }:
               <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--muted-surface)] text-[11.5px] font-bold text-[var(--muted-strong)]">{candidate.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-semibold text-[var(--foreground)]">{candidate.name}</span>
-                {candidate.telegramReady ? (
+                {candidate.telegramReady === null ? (
+                  // Readiness unknown (the backend did not say): no warning, and Add stays enabled.
+                  candidate.email ? <span className="block truncate text-[11.5px] text-[var(--muted)]">{candidate.email}</span> : null
+                ) : candidate.telegramReady ? (
                   <span className="block truncate text-[11.5px] text-[var(--muted)]">{[candidate.email, t('botrecipients.telegram_ready', 'Telegram linked')].filter(Boolean).join(' · ')}</span>
                 ) : (
                   <span className="block truncate text-[11.5px] text-[var(--warning-text)]" title={t('botrecipients.needs_start', 'Must open @{{bot}} and press Start', { bot: botName })}>
@@ -202,11 +210,11 @@ export function BotRecipientsCard({ api, botName, title, copy, onChange, hint }:
               </span>
               <Button
                 size="sm"
-                variant={candidate.telegramReady ? 'primary' : 'secondary'}
+                variant={candidate.telegramReady === false ? 'secondary' : 'primary'}
                 leftIcon={<PlusIcon size={13} weight="bold" />}
                 loading={adding === candidate.userId}
-                disabled={!candidate.telegramReady}
-                title={candidate.telegramReady ? undefined : t('botrecipients.needs_start', 'Must open @{{bot}} and press Start', { bot: botName })}
+                disabled={candidate.telegramReady === false}
+                title={candidate.telegramReady === false ? t('botrecipients.needs_start', 'Must open @{{bot}} and press Start', { bot: botName }) : undefined}
                 onClick={() => void add(candidate)}
               >
                 {candidate.isRecipient ? t('botrecipients.reactivate', 'Turn back on') : t('botrecipients.add', 'Add')}
@@ -250,6 +258,15 @@ export function BotRecipientsCard({ api, botName, title, copy, onChange, hint }:
                   </div>
                   {recipient.lastError ? (
                     <p className="mt-2 rounded-[10px] bg-[var(--danger-dim)] px-2.5 py-1.5 text-[11.5px] break-words text-[var(--danger-text)]">{t('botrecipients.last_error', 'Last error')}: {recipient.lastError}</p>
+                  ) : null}
+                  {needsBotStart(recipient) ? (
+                    <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[10px] border border-[var(--warning-border)] bg-[var(--warning-dim)] px-2.5 py-1.5 text-[11.5px] text-[var(--foreground)]">
+                      <WarningCircleIcon size={14} className="shrink-0 text-[var(--warning-text)]" />
+                      <span className="min-w-0 flex-1">{t('botrecipients.row_needs_start', 'Open @{{bot}} and press Start', { bot: botName })}</span>
+                      <a href={botLink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold text-[var(--primary)] hover:underline" data-i18n-skip="true">
+                        {`t.me/${botName}`} <ArrowSquareOutIcon size={12} />
+                      </a>
+                    </p>
                   ) : null}
                 </li>
               )

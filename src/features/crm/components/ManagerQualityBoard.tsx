@@ -4,14 +4,13 @@ import { ArrowUpRight, ChevronDown, Crown, Loader2, ThumbsDown, ThumbsUp } from 
 import { useLocale } from '../../../app/hooks/useLocale'
 import { useAsyncData } from '../../../shared/hooks/useAsyncData'
 import { cn } from '../../../shared/lib/cn'
-import { tashkentDayBound, telephonyQualityService, type QualityStats } from '../../../shared/api/services/telephonyQuality.service'
+import { tashkentDayBound, telephonyQualityService, type QualitySeller } from '../../../shared/api/services/telephonyQuality.service'
 import { ScoreRing } from '../../telephony/components/CallQualityCard'
 import { formatDayTime, formatPhone, formatTalkTime, scoreTone } from '../../telephony/components/telephonyFormat'
 import { activityOf, type CallActivity, type CallActivityUser } from '../lib/callActivity'
-import type { SalesPanelSummary } from '../lib/salesPanel'
+import type { ManagerRow } from '../lib/salesPanel'
 
-type ManagerRow = SalesPanelSummary['managers'][number]
-type Seller = QualityStats['bySeller'][number]
+type Seller = QualitySeller
 
 /*
  * "Sales managers: quality of work" — one card per real manager. The quality index (0–100) is a weighted
@@ -40,7 +39,8 @@ function partsOf(row: ManagerRow, calls: CallActivityUser | null, seller: Seller
     conversion: row.assigned > 0 ? Math.round(Math.min(1, row.meeting_plus / row.assigned / CONVERSION_TARGET) * 100) : null,
     speed: speedScore(row.first_response_median_minutes),
     calls: calls && calls.total > 0 ? Math.round((calls.answered / calls.total) * 100) : activityLoaded && row.assigned > 0 ? 0 : null,
-    discipline: row.assigned > 0 || row.in_meeting > 0 ? Math.max(0, 100 - row.stale_meetings * 25) : null,
+    // Not counted when the summary does not report meetings without a result.
+    discipline: row.stale_meetings !== null && (row.assigned > 0 || (row.in_meeting ?? 0) > 0) ? Math.max(0, 100 - row.stale_meetings * 25) : null,
   }
 }
 
@@ -77,36 +77,34 @@ function PartLine({ label, score, weight }: { label: string; score: number | nul
   )
 }
 
-/** The manager's AI grade broken into call script / analysis / sales script, and the last graded calls. */
-function ManagerCallsDetail({ userId, period }: { userId: number; period: number }) {
+/** The manager's AI grade broken into call script / analysis / sales script — straight from their `by_user` entry
+    in the period's single stats response (no request per manager) — and the last graded calls. */
+function ManagerCallsDetail({ userId, period, seller }: { userId: number; period: number; seller: Seller | null }) {
   const { t } = useLocale()
   const query = useAsyncData(async () => {
     const range = { dateFrom: tashkentDayBound(period - 1, 'start'), dateTo: tashkentDayBound(0, 'end') }
-    const [stats, calls] = await Promise.allSettled([
-      telephonyQualityService.stats({ ...range, userId }),
-      telephonyQualityService.calls({ ...range, userId, status: 'completed', pageSize: 5 }),
-    ])
-    if (stats.status === 'rejected' && calls.status === 'rejected') throw stats.reason
-    return { stats: stats.status === 'fulfilled' ? stats.value : null, calls: calls.status === 'fulfilled' ? calls.value.items : [] }
+    return (await telephonyQualityService.calls({ ...range, userId, status: 'completed', pageSize: 5 })).items
   }, [userId, period])
+  const parts = seller && (seller.count > 0 || seller.callScript !== null || seller.analysis !== null || seller.salesScript !== null) ? seller : null
 
-  if (query.isLoading || query.isIdle) return <p className="flex items-center gap-2 py-2 text-[12px] text-[var(--muted)]"><Loader2 size={13} className="animate-spin" />{t('common.loading', 'Loading...')}</p>
-  if (query.isError || !query.data) return <p className="py-2 text-[12px] text-[var(--muted)]">{t('crm.panel.calls_ai.failed', 'Call grades could not be loaded.')}</p>
-  const { stats, calls } = query.data
   return (
     <div className="flex flex-col gap-2.5">
-      {stats && stats.analyzed > 0 ? (
+      {parts ? (
         <div className="grid gap-1.5">
-          <PartLine label={t('crm.panel.calls_ai.call_script', 'Call script')} score={stats.callScript} />
-          <PartLine label={t('crm.panel.calls_ai.analysis', 'Understanding the client')} score={stats.analysis} />
-          <PartLine label={t('crm.panel.calls_ai.sales_script', 'Sales script')} score={stats.salesScript} />
+          <PartLine label={t('crm.panel.calls_ai.call_script', 'Call script')} score={parts.callScript} />
+          <PartLine label={t('crm.panel.calls_ai.analysis', 'Understanding the client')} score={parts.analysis} />
+          <PartLine label={t('crm.panel.calls_ai.sales_script', 'Sales script')} score={parts.salesScript} />
         </div>
       ) : null}
-      {calls.length === 0 ? (
+      {query.isLoading || query.isIdle ? (
+        <p className="flex items-center gap-2 py-2 text-[12px] text-[var(--muted)]"><Loader2 size={13} className="animate-spin" />{t('common.loading', 'Loading...')}</p>
+      ) : query.isError || !query.data ? (
+        <p className="py-2 text-[12px] text-[var(--muted)]">{t('crm.panel.calls_ai.failed', 'Call grades could not be loaded.')}</p>
+      ) : query.data.length === 0 ? (
         <p className="text-[12px] text-[var(--muted)]">{t('crm.panel.mq.no_graded', 'No graded calls in this period.')}</p>
       ) : (
         <ul className="flex flex-col gap-1">
-          {calls.map((call) => (
+          {query.data.map((call) => (
             <li key={call.callId}>
               <Link to={`/telephony?call=${call.callId}`} className="group flex items-center gap-2 rounded-[10px] px-1.5 py-1.5 transition-colors hover:bg-[var(--card-hover)]">
                 <ScoreRing score={call.overall} size={28} stroke={3.5} />
@@ -169,7 +167,7 @@ export function ManagerQualityBoard({ managers, period, activity, activityLoadin
     if (row.assigned >= 3 && row.meeting_plus / row.assigned >= CONVERSION_TARGET) good.push(t('crm.panel.mq.meetings_good', 'Brings leads to meetings'))
     if (row.assigned >= 5 && row.meeting_plus === 0) bad.push(t('crm.panel.mq.no_meetings', 'No meetings from {{count}} leads', { count: row.assigned }))
     if (row.won > 0) good.push(t('crm.panel.mq.won', '{{count}} won', { count: row.won }))
-    if (row.stale_meetings > 0) bad.push(t('crm.panel.mq.stale', '{{count}} meetings without result', { count: row.stale_meetings }))
+    if (row.stale_meetings !== null && row.stale_meetings > 0) bad.push(t('crm.panel.mq.stale', '{{count}} meetings without result', { count: row.stale_meetings }))
     if (ai !== null && ai >= 80) good.push(t('crm.panel.mq.ai_good', 'Strong conversations'))
     if (ai !== null && ai < 60) bad.push(t('crm.panel.mq.ai_weak', 'Weak conversations (AI {{value}})', { value: ai }))
     if (calls && calls.missedIncoming >= 3) bad.push(t('crm.panel.mq.missed', '{{count}} missed incoming', { count: calls.missedIncoming }))
@@ -255,7 +253,7 @@ export function ManagerQualityBoard({ managers, period, activity, activityLoadin
                   {canAi ? (
                     <div className="flex flex-col gap-1.5">
                       <p className="text-[12px] font-semibold text-[var(--foreground)]">{t('crm.panel.mq.graded_calls', 'Latest graded calls')}</p>
-                      <ManagerCallsDetail userId={id} period={period} />
+                      <ManagerCallsDetail userId={id} period={period} seller={seller} />
                     </div>
                   ) : null}
                 </div>

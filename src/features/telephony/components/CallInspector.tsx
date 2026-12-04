@@ -12,7 +12,7 @@ import { TranscriptView } from './CallTranscript'
 import type { StageTranscript } from './TranscriptStage'
 import type { CallQuality } from '../../../shared/api/services/telephonyQuality.service'
 import { CallBadge, CallResult } from './CallParts'
-import { callKindLabel, callTone, formatDayTime, formatPhone, formatTalkTime, hueOf, initialOf, sourceLabel, statusLabel } from './telephonyFormat'
+import { callKindLabel, callTone, formatDayTime, formatPhone, formatTalkTime, hueOf, initialOf, qualityErrorText, sourceLabel, statusLabel } from './telephonyFormat'
 
 type CallInspectorProps = {
   call: TelephonyCall
@@ -116,12 +116,15 @@ export function CallInspector({ call, related, canCall, showCall = true, onDial,
   const stageSeller = graded?.sellerName ?? call.user_name ?? null
   const stageCustomer = graded?.customerName ?? name ?? null
   const stageSegments = graded?.status === 'completed' ? graded.segments : null
+  const stageSeparation = graded?.status === 'completed' ? graded.speakerSeparation : null
+  // A failed or skipped grade (e.g. the recording has no conversation audio) says why instead of "not graded yet".
+  const gradeError = graded && (graded.status === 'failed' || graded.status === 'skipped') ? qualityErrorText(graded.error) : null
   const canStage = Boolean(onTranscript && transcript && hasRecording)
 
   useEffect(() => {
     if (!onTranscript) return
-    onTranscript(transcript && hasRecording ? { callId: call.id, transcript, segments: stageSegments, sellerName: stageSeller, customerName: stageCustomer } : null)
-  }, [onTranscript, call.id, transcript, stageSegments, hasRecording, stageSeller, stageCustomer])
+    onTranscript(transcript && hasRecording ? { callId: call.id, transcript, segments: stageSegments, speakerSeparation: stageSeparation, sellerName: stageSeller, customerName: stageCustomer } : null)
+  }, [onTranscript, call.id, transcript, stageSegments, stageSeparation, hasRecording, stageSeller, stageCustomer])
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-[22px] bg-[var(--muted-surface)] ring-1 ring-[var(--border)]">
@@ -239,9 +242,11 @@ export function CallInspector({ call, related, canCall, showCall = true, onDial,
             ) : graded === undefined ? (
               <p className="flex items-center gap-2 text-[12.5px] text-[var(--muted)]"><Loader2 size={14} className="animate-spin" />{t('common.loading', 'Loading...')}</p>
             ) : transcript ? (
-              <TranscriptView key={call.id} transcript={transcript} segments={stageSegments} sellerName={graded?.sellerName ?? call.user_name ?? null} customerName={graded?.customerName ?? name ?? null} />
+              <TranscriptView key={call.id} transcript={transcript} segments={stageSegments} speakerSeparation={stageSeparation} sellerName={graded?.sellerName ?? call.user_name ?? null} customerName={graded?.customerName ?? name ?? null} />
             ) : transcribing ? (
               <p className="flex items-center gap-2 rounded-[12px] bg-[var(--blue-dim)] px-3 py-2.5 text-[12.5px] leading-[1.5] text-[var(--blue-text)]"><Loader2 size={14} className="shrink-0 animate-spin" />{t('transcript.working', 'The AI is writing down the conversation…')}</p>
+            ) : gradeError ? (
+              <p role="status" className="rounded-[12px] bg-[var(--danger-dim)] px-3 py-2.5 text-[12.5px] leading-[1.5] break-words text-[var(--danger-text)]" title={graded?.error ?? undefined}>{gradeError}</p>
             ) : (
               <p className="text-[12.5px] leading-[1.5] text-[var(--muted)]">
                 {graded?.status === 'completed'

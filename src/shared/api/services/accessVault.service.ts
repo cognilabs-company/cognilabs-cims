@@ -25,6 +25,8 @@ export type VaultItem = {
   lastRevealedAt: string | null
   /** False when the backend says the current user may see the entry but not open the secret. */
   canReveal: boolean
+  /** has_secret: false = nothing stored to reveal; null = the backend did not say. */
+  hasSecret: boolean | null
   canManage: boolean
 }
 
@@ -105,6 +107,7 @@ export function normalizeVaultItem(raw: unknown): VaultItem | null {
     updatedAt: str(item.updated_at),
     lastRevealedAt: str(item.last_revealed_at) ?? str(item.last_accessed_at),
     canReveal: item.can_reveal !== false,
+    hasSecret: typeof item.has_secret === 'boolean' ? item.has_secret : null,
     canManage: item.can_manage !== false && item.can_edit !== false,
   }
 }

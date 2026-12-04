@@ -6,6 +6,7 @@ const moduleFallback: Record<string, string> = {
   users: 'Users', monthly_updates: 'Monthly updates', salary: 'Salary estimates', developer_kpi: 'Developer KPI',
   ai_chat: 'AI chat', ai_kanban: 'AI kanban', media_contexts: 'Media contexts', ai_integrations: 'AI integrations',
   instagram_comments: 'Instagram comments', site_statistics: 'Website stats', management_api: 'Management API',
+  employee_tasks: 'Employee tasks',
 }
 
 const actionFallback: Record<string, string> = { view: 'View', create: 'Create', edit: 'Edit', delete: 'Delete', export: 'Export' }

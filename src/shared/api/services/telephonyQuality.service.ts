@@ -50,6 +50,19 @@ export type TranscriptWord = { text: string; start: number; end: number }
 export type SegmentRole = 'operator' | 'customer' | 'unknown'
 export type TranscriptSegment = { speaker: string | null; role: SegmentRole | null; text: string; start: number; end: number | null; words: TranscriptWord[] | null }
 
+/** One seller in the period's ranking. Every score is 0–100 and null when the seller has no evaluated call. */
+export type QualitySeller = {
+  userId: number | null
+  name: string
+  count: number
+  average: number | null
+  callScript: number | null
+  analysis: number | null
+  salesScript: number | null
+  /** The backend's place in the ranking (1 = best); null when the seller is not ranked. */
+  rank: number | null
+}
+
 export type QualityStats = {
   analyzed: number
   /** Waiting in the queue plus being graded right now: the backend's `pending` already includes `processing`. */
@@ -61,8 +74,25 @@ export type QualityStats = {
   callScript: number | null
   analysis: number | null
   salesScript: number | null
-  /** Completed analyses only, already sorted by `average` descending. The three part-scores exist only at the top level. */
-  bySeller: Array<{ userId: number | null; name: string; count: number; average: number | null }>
+  /** Completed analyses only, ordered by the backend's `rank` (unranked sellers last, in the backend's order).
+      Each seller carries their own three part-scores (avg_call_script_score / avg_analysis_score / avg_sales_script_score). */
+  bySeller: QualitySeller[]
+}
+
+/** false when the backend says the recording was not split into speakers (old mixed audio), true when it was,
+    null when it does not say. */
+export function speakersSeparated(value: string | null | undefined): boolean | null {
+  const key = (value ?? '').trim().toLowerCase()
+  if (!key) return null
+  if (/^(unavailable|none|no|off|false|unknown|mixed|mono|single|single[_\s-]?channel|not[_\s-]?separated|unseparated|disabled|legacy)$/.test(key)) return false
+  return true
+}
+
+/** Operator / customer roles may be shown only when the backend returned them for audio that was really separated.
+    Otherwise the transcript is shown with neutral speaker labels: never guess who is the operator. */
+export function speakerRolesTrusted(separation: string | null | undefined, segments: TranscriptSegment[] | null | undefined) {
+  if (speakersSeparated(separation) === false) return false
+  return Boolean(segments?.some((segment) => segment.role === 'operator' || segment.role === 'customer'))
 }
 
 /** `callScript` and `salesScript` are graded separately (call_script_score / sales_script_score);
@@ -233,14 +263,25 @@ function normalizeCriteria(source: Loose): QualityCriterion[] {
   })
 }
 
-function normalizeStatus(value: unknown, hasScore: boolean): QualityStatus {
+function normalizeStatus(value: unknown, hasScore: boolean, hasError: boolean): QualityStatus {
   const key = (str(value) ?? '').toLowerCase()
   if (['completed', 'done', 'success', 'analyzed', 'finished'].includes(key)) return 'completed'
   if (['pending', 'queued', 'waiting', 'new'].includes(key)) return 'pending'
   if (['processing', 'running', 'in_progress', 'transcribing', 'analyzing'].includes(key)) return 'processing'
   if (['failed', 'error'].includes(key)) return 'failed'
   if (['skipped', 'no_recording', 'too_short'].includes(key)) return 'skipped'
-  return hasScore ? 'completed' : 'none'
+  // An unknown status with an error (e.g. the missing-conversation-audio error) is a failure, not "not graded yet".
+  return hasScore ? 'completed' : hasError ? 'failed' : 'none'
+}
+
+/** The analysis error as text: a plain string, or { message / detail / code } when the backend sends an object. */
+function errorOf(source: Loose): string | null {
+  for (const key of ['error', 'error_message', 'failure_reason', 'last_error', 'error_detail', 'error_code']) {
+    const value = source[key]
+    const text = str(value) ?? (isObject(value) ? str(value.message) ?? str(value.detail) ?? str(value.code) : null)
+    if (text) return text
+  }
+  return null
 }
 
 export function normalizeCallQuality(raw: unknown, fallbackCallId = 0): CallQuality | null {
@@ -250,9 +291,10 @@ export function normalizeCallQuality(raw: unknown, fallbackCallId = 0): CallQual
   const scores = isObject(source.scores) ? { ...source, ...source.scores } : source
   const call = isObject(outer.call) ? outer.call : {}
   const overall = firstScore(scores, ['overall_score', 'total_score', 'score', 'overall', 'quality_score', 'percent'])
+  const error = errorOf(source) ?? (source === outer ? null : errorOf(outer))
   return {
     callId: num(source.call_id) ?? num(call.id) ?? num(outer.id) ?? fallbackCallId,
-    status: normalizeStatus(source.status ?? outer.status, overall !== null),
+    status: normalizeStatus(source.status ?? outer.status, overall !== null, error !== null),
     overall,
     callScript: firstScore(scores, ['call_script_score', 'script_score', 'call_script', 'script_adherence', 'script']),
     analysis: firstScore(scores, ['analysis_score', 'conversation_score', 'analysis', 'needs_analysis_score', 'communication_score']),
@@ -270,7 +312,7 @@ export function normalizeCallQuality(raw: unknown, fallbackCallId = 0): CallQual
     phone: str(source.phone_number) ?? str(call.phone_number),
     callStartedAt: str(source.call_started_at) ?? str(source.started_at) ?? str(call.started_at),
     analyzedAt: str(source.analyzed_at) ?? str(source.completed_at) ?? str(source.updated_at),
-    error: str(source.error) ?? str(source.error_message) ?? str(source.failure_reason),
+    error,
   }
 }
 
@@ -286,13 +328,30 @@ function normalizeStats(raw: unknown): QualityStats {
     callScript: firstScore(source, ['avg_call_script_score', 'call_script_average', 'avg_script_score']),
     analysis: firstScore(source, ['avg_analysis_score', 'analysis_average']),
     salesScript: firstScore(source, ['avg_sales_script_score', 'sales_script_average', 'avg_sales_score']),
-    bySeller: listOf(source.by_user ?? source.by_seller ?? source.users ?? [], ['items']).filter(isObject).map((entry) => ({
+    bySeller: sellersOf(source.by_user ?? source.by_seller ?? source.users ?? []),
+  }
+}
+
+/** `by_user`: every seller with their own average, three part-scores and rank (all nullable). */
+function sellersOf(raw: unknown): QualitySeller[] {
+  const sellers = listOf(raw, ['items']).filter(isObject).map((entry): QualitySeller => {
+    const rank = num(entry.rank)
+    return {
       userId: num(entry.user_id) ?? num(entry.id),
       name: str(entry.user_name) ?? str(entry.full_name) ?? str(entry.name) ?? '—',
       count: num(entry.count) ?? num(entry.completed) ?? num(entry.analyzed) ?? num(entry.total) ?? 0,
       average: firstScore(entry, ['average_score', 'avg_score', 'average', 'avg_overall_score']),
-    })),
-  }
+      callScript: firstScore(entry, ['avg_call_script_score', 'call_script_average', 'avg_script_score']),
+      analysis: firstScore(entry, ['avg_analysis_score', 'analysis_average']),
+      salesScript: firstScore(entry, ['avg_sales_script_score', 'sales_script_average', 'avg_sales_score']),
+      rank: rank !== null && rank >= 1 ? Math.round(rank) : null,
+    }
+  })
+  // Ranked sellers by their place; the unranked ones (no evaluated call) after them, in the backend's order.
+  return sellers
+    .map((seller, index) => ({ seller, index }))
+    .sort((a, b) => (a.seller.rank ?? Number.POSITIVE_INFINITY) - (b.seller.rank ?? Number.POSITIVE_INFINITY) || a.index - b.index)
+    .map(({ seller }) => seller)
 }
 
 function normalizeScript(raw: unknown): SalesScript {

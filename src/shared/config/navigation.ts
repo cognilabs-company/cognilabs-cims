@@ -215,6 +215,15 @@ export const navigationItems: readonly NavigationItem[] = [
     defaultRedirect: false,
   },
   {
+    to: '/employee-tasks',
+    label: 'Employee tasks',
+    description: 'One employee\'s tasks across every project and board: deadlines, statuses and time in status.',
+    group: 'Work',
+    permissionKey: undefined,
+    sidebar: true,
+    defaultRedirect: false,
+  },
+  {
     to: '/mindmap',
     label: 'Mind map',
     description: 'Mind maps: ideas, plans and branches; any node can become a project task.',

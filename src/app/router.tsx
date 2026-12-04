@@ -208,6 +208,10 @@ const CallQualityPage = lazyPage(
   () => import('../features/telephony/pages/CallQualityPage'),
   'CallQualityPage',
 )
+const EmployeeTasksPage = lazyPage(
+  () => import('../features/employeeTasks/pages/EmployeeTasksPage'),
+  'EmployeeTasksPage',
+)
 
 export const router = createBrowserRouter([
   // Telegram Mini App: its own session from Telegram initData (outside the web sign-in and layout).
@@ -473,6 +477,15 @@ export const router = createBrowserRouter([
                 element: (
                   <ProtectedRoute>
                     {withPageLoader(<ProjectsListPage />)}
+                  </ProtectedRoute>
+                ),
+              },
+              {
+                // employee_tasks.view picks any employee; projects.view alone opens one's own tasks.
+                path: 'employee-tasks',
+                element: (
+                  <ProtectedRoute>
+                    {withPageLoader(<EmployeeTasksPage />)}
                   </ProtectedRoute>
                 ),
               },

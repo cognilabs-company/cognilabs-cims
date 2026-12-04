@@ -149,7 +149,7 @@ function withFrontendPages(groups: SidebarGroup[], entries: SidebarItem[]): Side
 function navGroupOf(path: string): NavGroupKey {
   if (path === '/member/dashboard' || path === '/ceo/dashboard') return 'main'
   if (path.startsWith('/crm') || path.startsWith('/outbound-crm') || path.startsWith('/telephony') || path.startsWith('/call-quality')) return 'sales'
-  if (path.startsWith('/projects') || path.startsWith('/mindmap') || path.startsWith('/calendar') || path.startsWith('/files') || path.startsWith('/vault')) return 'work'
+  if (path.startsWith('/projects') || path.startsWith('/employee-tasks') || path.startsWith('/mindmap') || path.startsWith('/calendar') || path.startsWith('/files') || path.startsWith('/vault')) return 'work'
   if (path.startsWith('/cognilabsai') || path.startsWith('/ceo/ai')) return 'ai'
   if (['/ceo/website-stats', '/ceo/management', '/audit', '/ceo/workday-overrides'].some((prefix) => path.startsWith(prefix))) return 'system'
   return 'team'
@@ -227,6 +227,8 @@ export function AppSidebar() {
         }
       }), t)
       return withFrontendPages(groups, [
+        // With employee_tasks.view: every employee; with projects.view alone: one's own tasks.
+        ...(can('employee_tasks', 'view') || can('projects', 'view') ? [{ to: '/employee-tasks', label: t('nav./employee-tasks.label', 'Employee tasks'), icon: 'employee-tasks' }] : []),
         ...(can('mind_map', 'view') ? [{ to: '/mindmap', label: t('nav./mindmap.label', 'Mind map'), icon: 'mindmap' }] : []),
         ...(can('calendar', 'view') ? [{ to: '/calendar', label: t('nav./calendar.label', 'Calendar'), icon: 'calendar' }] : []),
         ...(can('file_manager', 'view') ? [{ to: '/files', label: t('nav./files.label', 'Files'), icon: 'files' }] : []),

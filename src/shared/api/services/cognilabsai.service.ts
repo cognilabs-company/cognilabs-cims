@@ -277,6 +277,74 @@ export type CommentAutomationEventsResponse = {
   total: number | null
 }
 
+/* Follow-up diagnostics (GET /cognilabsai/chat/conversations/{id}/follow-up-status): why the AI follow-up was or was
+   not sent. Decisions are persisted on the backend; the endpoint returns the latest ten. */
+
+export type FollowUpDecisionState = 'pending' | 'approved' | 'skipped' | 'sending' | 'sent' | 'cancelled' | 'failed' | 'unknown'
+
+export const FOLLOW_UP_DECISION_STATES: FollowUpDecisionState[] = ['pending', 'approved', 'skipped', 'sending', 'sent', 'cancelled', 'failed', 'unknown']
+
+export type FollowUpDecision = {
+  message_id: number | string | null
+  /** The AI's verdict: should the agreed follow-up message be sent. null when not decided / not returned. */
+  should_send: boolean | null
+  reason: string | null
+  due_at: string | null
+  state: FollowUpDecisionState
+  attempts: number
+  next_attempt_at: string | null
+  updated_at: string | null
+}
+
+export type FollowUpStatus = {
+  conversation_id: number
+  /** null when the backend does not say. */
+  has_lead: boolean | null
+  /** Hours of client silence before the AI analyses the chat (1 by default). */
+  analysis_after_hours: number | null
+  /** Hours after the last message when an approved follow-up is sent (20 by default). */
+  send_after_hours: number | null
+  items: FollowUpDecision[]
+}
+
+type LooseRecord = Record<string, unknown>
+const asRecord = (value: unknown): LooseRecord => (value && typeof value === 'object' && !Array.isArray(value) ? (value as LooseRecord) : {})
+const textOrNull = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+const numberOrNull = (value: unknown) => {
+  const parsed = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : Number.NaN
+  return Number.isFinite(parsed) ? parsed : null
+}
+const boolOrNull = (value: unknown) => (typeof value === 'boolean' ? value : value === 'true' ? true : value === 'false' ? false : null)
+
+function normalizeFollowUpDecision(raw: unknown): FollowUpDecision | null {
+  const data = asRecord(raw)
+  if (!Object.keys(data).length) return null
+  const state = textOrNull(data.state)?.toLowerCase() ?? ''
+  const messageId = numberOrNull(data.message_id) ?? textOrNull(data.message_id)
+  return {
+    message_id: messageId,
+    should_send: boolOrNull(data.should_send),
+    reason: textOrNull(data.reason),
+    due_at: textOrNull(data.due_at),
+    state: (FOLLOW_UP_DECISION_STATES as string[]).includes(state) ? (state as FollowUpDecisionState) : 'unknown',
+    attempts: Math.max(0, Math.round(numberOrNull(data.attempts) ?? 0)),
+    next_attempt_at: textOrNull(data.next_attempt_at),
+    updated_at: textOrNull(data.updated_at),
+  }
+}
+
+export function normalizeFollowUpStatus(raw: unknown, conversationId: number): FollowUpStatus {
+  const data = asRecord(raw)
+  const list = Array.isArray(data.items) ? data.items : Array.isArray(data.decisions) ? data.decisions : Array.isArray(raw) ? raw : []
+  return {
+    conversation_id: numberOrNull(data.conversation_id) ?? conversationId,
+    has_lead: boolOrNull(data.has_lead),
+    analysis_after_hours: numberOrNull(data.analysis_after_hours),
+    send_after_hours: numberOrNull(data.send_after_hours),
+    items: list.map(normalizeFollowUpDecision).filter((item): item is FollowUpDecision => item !== null),
+  }
+}
+
 const COMMENT_AUTOMATION_PATH = '/cognilabsai/integrations/instagram/comment-automation'
 
 export const cognilabsaiService = {
@@ -345,6 +413,14 @@ export const cognilabsaiService = {
       method: 'PATCH',
       body: payload,
     })
+  },
+
+  /** Follow-up diagnostics for one conversation: lead flag, timing and the latest ten persisted decisions. */
+  async getFollowUpStatus(conversationId: number) {
+    const raw = await request<unknown>({
+      path: `/cognilabsai/chat/conversations/${conversationId}/follow-up-status`,
+    })
+    return normalizeFollowUpStatus(raw, conversationId)
   },
 
   telegramSearch(query: string) {

@@ -5,7 +5,7 @@ import { useLocale } from '../../../app/hooks/useLocale'
 import { getApiErrorMessage } from '../../../shared/lib/api-error'
 import { cn } from '../../../shared/lib/cn'
 import { telephonyQualityService, type CallQuality, type QualityCriterion } from '../../../shared/api/services/telephonyQuality.service'
-import { formatDayTime, scoreTone } from './telephonyFormat'
+import { formatDayTime, qualityErrorText, scoreTone } from './telephonyFormat'
 
 export function ScoreRing({ score, size = 64, stroke = 6 }: { score: number | null; size?: number; stroke?: number }) {
   const radius = (size - stroke) / 2
@@ -120,7 +120,7 @@ export function QualityReport({ quality, showTranscript = true }: { quality: Cal
             {transcriptOpen ? t('quality.hide_transcript', 'Hide transcript') : t('quality.show_transcript', 'Show transcript')}
             <ChevronDown size={13} className={cn('transition-transform', transcriptOpen && 'rotate-180')} />
           </button>
-          {transcriptOpen ? <div className="mt-3"><TranscriptView transcript={quality.transcript} segments={quality.segments} sellerName={quality.sellerName} customerName={quality.customerName} compact /></div> : null}
+          {transcriptOpen ? <div className="mt-3"><TranscriptView transcript={quality.transcript} segments={quality.segments} speakerSeparation={quality.speakerSeparation} sellerName={quality.sellerName} customerName={quality.customerName} compact /></div> : null}
         </div>
       ) : null}
 
@@ -181,6 +181,7 @@ export function CallQualityCard({ callId, hasRecording, canRegrade, onQuality }:
   }
 
   const done = quality?.status === 'completed'
+  const failure = qualityErrorText(quality?.error)
 
   return (
     <section className="rounded-[18px] bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
@@ -205,11 +206,11 @@ export function CallQualityCard({ callId, hasRecording, canRegrade, onQuality }:
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          <p className="text-[12.5px] leading-[1.5] text-[var(--muted)]">
+          <p className={cn('text-[12.5px] leading-[1.5] break-words', quality?.status === 'failed' ? 'text-[var(--danger-text)]' : 'text-[var(--muted)]')} title={quality?.error ?? undefined}>
             {quality?.status === 'failed'
-              ? t('quality.failed', 'The grade could not be made{{reason}}.', { reason: quality.error ? `: ${quality.error}` : '' })
+              ? t('quality.failed', 'The grade could not be made{{reason}}.', { reason: failure ? `: ${failure.replace(/\.\s*$/, '')}` : '' })
               : quality?.status === 'skipped'
-                ? t('quality.skipped', 'This call was not graded (no recording or too short).')
+                ? failure ?? t('quality.skipped', 'This call was not graded (no recording or too short).')
                 : hasRecording
                   ? t('quality.none', 'Not graded yet. The AI checks the call script, the analysis of the client and the sales script.')
                   : t('quality.no_recording', 'There is no recording, so this call cannot be graded.')}

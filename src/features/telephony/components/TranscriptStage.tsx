@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { ArrowLeft, Check, Copy, Crosshair, Download, Loader2, Pause, Play, RotateCcw, RotateCw } from 'lucide-react'
+import { ArrowLeft, Check, Copy, Crosshair, Download, Info, Loader2, Pause, Play, RotateCcw, RotateCw } from 'lucide-react'
 import { useLocale } from '../../../app/hooks/useLocale'
 import { cn } from '../../../shared/lib/cn'
 import type { TelephonyCall } from '../../../shared/api/services/telephony.service'
-import type { TranscriptSegment } from '../../../shared/api/services/telephonyQuality.service'
-import { parseTranscript, speakerNumbers } from '../lib/transcriptParse'
+import { speakerRolesTrusted, speakersSeparated, type TranscriptSegment } from '../../../shared/api/services/telephonyQuality.service'
+import { neutralSides, neutralSpeakerNumbers, parseTranscript, speakerNumbers } from '../lib/transcriptParse'
 import { useRecordingUrl } from '../lib/useRecordingUrl'
 import { CallBadge } from './CallParts'
 import { callKindLabel, formatDayTime, formatPhone } from './telephonyFormat'
@@ -14,7 +14,8 @@ import { positionAt, timeSegments, timeTurns, type TimedTurn } from '../lib/tran
 /* The big "listen and read" view of a call: it takes the left side of the Calls page, plays the
    recording and keeps the line being said in focus, word by word. Click any line to jump there. */
 
-export type StageTranscript = { callId: number; transcript: string; segments?: TranscriptSegment[] | null; sellerName: string | null; customerName: string | null }
+/** `speakerSeparation` is the backend's speaker_separation: operator / customer are shown only for separated audio with roles. */
+export type StageTranscript = { callId: number; transcript: string; segments?: TranscriptSegment[] | null; speakerSeparation?: string | null; sellerName: string | null; customerName: string | null }
 
 const SPEEDS = [1, 1.25, 1.5, 2]
 /* The highlight runs this much ahead of the audio clock: the sound reaches the ear a little after
@@ -101,30 +102,40 @@ export function TranscriptStage({ call, data, onClose }: { call: TelephonyCall; 
 
   const [offset, setOffset] = useState(0)
 
-  const parsed = useMemo(() => parseTranscript(data.transcript, data.sellerName, data.customerName), [data])
   const segments = data.segments?.length ? data.segments : null
+  const trusted = speakerRolesTrusted(data.speakerSeparation, segments)
+  const parsed = useMemo(() => {
+    const base = parseTranscript(data.transcript, data.sellerName, data.customerName)
+    return trusted ? base : neutralSides(base)
+  }, [data, trusted])
   const duration = mediaDuration ?? (call.talk_seconds > 0 ? call.talk_seconds : Math.max(10, segments?.[segments.length - 1]?.end ?? data.transcript.length * 0.065))
   // Exact: the backend gave every line its own start and end. Otherwise the times are worked out from the text.
   const { turns, timed, exact } = useMemo(() => {
-    if (segments) return { turns: timeSegments(segments, data.sellerName, data.customerName, duration), timed: true, exact: true }
+    if (segments) return { turns: timeSegments(segments, duration, trusted), timed: true, exact: true }
     return { ...timeTurns(parsed, duration, call.talk_seconds), exact: false }
-  }, [segments, parsed, data.sellerName, data.customerName, duration, call.talk_seconds])
+  }, [segments, parsed, duration, call.talk_seconds, trusted])
   const position = useMemo(() => positionAt(turns, time + LEAD + offset), [turns, time, offset])
 
   const sellerLabel = t('transcript.seller', 'Seller')
   const clientLabel = t('transcript.client', 'Client')
-  const numbers = useMemo(() => speakerNumbers(turns.map((turn) => turn.speaker)), [turns])
+  const numbers = useMemo(() => (trusted ? speakerNumbers : neutralSpeakerNumbers)(turns.map((turn) => turn.speaker)), [turns, trusted])
   const roleLabel = useMemo(() => ({
     operator: t('transcript.role.operator', 'Operator'),
     customer: t('transcript.role.customer', 'Customer'),
     unknown: t('transcript.role.unknown', 'Conversation'),
   }), [t])
   const labelOf = useCallback((turn: TimedTurn) => {
+    if (!trusted) {
+      // Not separated (or no roles came back): neutral "1-speaker" labels, never operator / customer.
+      const number = turn.speaker ? numbers.get(turn.speaker) : undefined
+      if (number !== undefined) return t('transcript.speaker_n', '{{n}}-speaker', { n: number })
+      return turn.role === 'unknown' ? roleLabel.unknown : null
+    }
     if (turn.role) return roleLabel[turn.role]
     const number = turn.speaker ? numbers.get(turn.speaker) : undefined
     if (number !== undefined) return t('transcript.speaker_n', '{{n}}-speaker', { n: number })
     return turn.speaker ?? (turn.side === 'seller' ? sellerLabel : turn.side === 'client' ? clientLabel : null)
-  }, [numbers, t, sellerLabel, clientLabel, roleLabel])
+  }, [trusted, numbers, t, sellerLabel, clientLabel, roleLabel])
 
   // Who talked how much, by the people in the transcript (works for "1-speaker / 2-speaker" too).
   const share = useMemo(() => {
@@ -276,6 +287,14 @@ export function TranscriptStage({ call, data, onClose }: { call: TelephonyCall; 
           className="calls-scroll relative h-full overflow-y-auto px-4 pt-4 pb-[40vh] xl:px-8"
         >
           <p className="mb-3 px-4 text-[12.5px] text-[var(--muted)]">{t('transcript.click_hint', 'Click any line and the recording plays from there.')}</p>
+          {!trusted ? (
+            <p className="mb-3 flex items-center gap-1.5 px-4 text-[12px] text-[var(--muted)]">
+              <Info size={13} className="shrink-0" />
+              {speakersSeparated(data.speakerSeparation) === true
+                ? t('transcript.roles_missing', 'Speaker roles are not known for this recording')
+                : t('transcript.not_separated', 'Speakers are not separated for this recording')}
+            </p>
+          ) : null}
           <ol className="mx-auto max-w-[900px] space-y-1.5">
             {turns.map((turn, index) => {
               const phase: Phase = !engaged ? 'idle' : index === position.turn ? 'active' : index < position.turn ? 'past' : 'future'

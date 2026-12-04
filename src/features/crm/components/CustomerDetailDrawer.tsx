@@ -34,7 +34,10 @@ import { getRecallTimeTone, getRecallTimeToneClasses } from '../lib/recallTime'
 import { AudioPlayerCard } from './AudioPlayerCard'
 import { CustomerQuickView, type QuickStatusChoice } from './CustomerQuickView'
 import { CustomerStatusHistory } from './CustomerStatusHistory'
+import { RejectionByline } from './LeadLifecycle'
 import { isRejectedStatus } from '../lib/rejection'
+import { dealAmountOf, formatDealAmount } from '../lib/leadData'
+import { statusIconFor } from '../lib/statusIcon'
 import { useLocale } from '../../../app/hooks/useLocale'
 import { formatClock, formatDayLong, toRecallApiValue, type WallTime } from '../lib/tashkentTime'
 import { formatConversationLanguageLabel, formatCustomerNotes } from '../lib/customerNotes'
@@ -90,6 +93,18 @@ export function CustomerDetailContent({
   const customerName = getCustomerDisplayName(customer)
   const formattedNotes = formatCustomerNotes(customer.notes)
   const recallTone = getRecallTimeTone(customer.recall_time)
+  const dealAmount = dealAmountOf(customer.deal_amount)
+  // Status labels and colours for the timeline (same localisation as the CRM list).
+  const statusesQuery = useAsyncData(() => crmService.dynamicStatuses(), [crmService])
+  const statusChoices = useMemo<QuickStatusChoice[]>(
+    () => (statusesQuery.data ?? []).map((option) => ({
+      value: option.value,
+      label: t(`crm.status_label.${option.value.toLowerCase().replace(/[^a-z0-9]/g, '')}`, option.label),
+      color: option.color,
+      icon: statusIconFor(option.value),
+    })),
+    [statusesQuery.data, t],
+  )
   const recallTimeClasses = recallTone
     ? getRecallTimeToneClasses(recallTone)
     : 'bg-[var(--muted-surface)] text-[var(--muted-strong)]'
@@ -283,6 +298,14 @@ export function CustomerDetailContent({
                 {formatConversationLanguageLabel((key, fallback) => t(key, fallback), customer.conversation_language)}
               </span>
             </div>
+            {dealAmount !== null ? (
+              <div className="flex items-start justify-between gap-4 rounded-[14px] bg-[var(--accent-soft)] px-4 py-3">
+                <span className="text-sm text-[var(--muted)]">{t('customers.lifecycle.deal_amount', 'Deal amount')}</span>
+                <span className="max-w-[62%] break-all text-right text-sm font-semibold text-[var(--foreground)] tabular-nums">
+                  {t('customers.lifecycle.amount_value', "{{amount}} so'm", { amount: formatDealAmount(dealAmount) })}
+                </span>
+              </div>
+            ) : null}
             <div className="flex items-start justify-between gap-4 rounded-[14px] bg-[var(--accent-soft)] px-4 py-3">
               <span className="text-sm text-[var(--muted)]">{t('common.recall_time', 'Recall time')}</span>
               <span className="max-w-[62%] break-all text-right text-sm font-semibold text-[var(--foreground)]">
@@ -301,13 +324,13 @@ export function CustomerDetailContent({
             <p className={cn('text-sm leading-[1.55] whitespace-pre-wrap', customer.rejection_reason ? 'text-[var(--foreground)]' : 'text-[var(--muted)] italic')}>
               {customer.rejection_reason || t('customers.reject.no_reason', 'No reason was written (rejected before reasons became required).')}
             </p>
-            {customer.rejected_at ? <p className="text-xs text-[var(--muted)] tabular-nums">{formatNumericDateTime(customer.rejected_at)}</p> : null}
+            <RejectionByline customer={customer} />
           </Card>
         ) : null}
 
         {/* Status timeline: which status the lead moved from and to, and how long it stayed */}
         <Card className="flex flex-col gap-2 lg:col-span-2">
-          <CustomerStatusHistory customerId={customer.id} currentStatus={customer.status} />
+          <CustomerStatusHistory customerId={customer.id} currentStatus={customer.status} statusChoices={statusChoices} />
         </Card>
 
         {/* Lead Response Metrics */}
@@ -513,8 +536,8 @@ export function CustomerDetailDrawer({
   onEdit?: (customer: CustomerSummary) => void
   /** Statuses for the quick status action. */
   statusChoices?: QuickStatusChoice[]
-  /** Saves a new status (updates the table too); resolves to false on failure. */
-  onStatusChange?: (customer: CustomerSummary, nextStatus: string) => Promise<boolean>
+  /** Saves a new status (updates the table too); resolves to the lead as saved (status + rejection fields), or null when cancelled / failed. */
+  onStatusChange?: (customer: CustomerSummary, nextStatus: string) => Promise<CustomerSummary | null>
   /** Called after the modal saved a change, so the list can show it. */
   onCustomerUpdated?: (customer: CustomerSummary) => void
 }) {
@@ -598,9 +621,19 @@ export function CustomerDetailDrawer({
 
   async function changeStatus(current: CustomerSummary, next: string) {
     if (!onStatusChange) return false
-    const ok = await onStatusChange(current, next)
-    if (ok) patchLocal({ status: next })
-    return ok
+    const saved = await onStatusChange(current, next)
+    if (!saved) return false
+    // Keep the reason on screen right away (the merge below takes only status / recall from the list row) …
+    patchLocal({
+      status: saved.status,
+      rejection_reason: saved.rejection_reason ?? null,
+      rejected_at: saved.rejected_at ?? null,
+      rejected_by: saved.rejected_by ?? null,
+      rejected_by_name: saved.rejected_by_name ?? null,
+    })
+    // … then read the stored lifecycle fields back (who rejected it, the server's time).
+    void detailQuery.refetch().catch(() => undefined)
+    return true
   }
 
   const fallbackHeader = (

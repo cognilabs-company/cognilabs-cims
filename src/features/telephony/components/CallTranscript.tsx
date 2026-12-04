@@ -1,11 +1,11 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, Copy, Search, X } from 'lucide-react'
+import { Check, ChevronDown, Copy, Info, Search, X } from 'lucide-react'
 import { useLocale } from '../../../app/hooks/useLocale'
 import { cn } from '../../../shared/lib/cn'
-import { parseTranscript, speakerNumbers, type Turn } from '../lib/transcriptParse'
+import { neutralSides, neutralSpeakerNumbers, parseTranscript, speakerNumbers, type Turn } from '../lib/transcriptParse'
 import { ROLE_SIDE } from '../lib/transcriptTiming'
 import { SIDE_BUBBLE, SIDE_TEXT, stamp } from '../lib/transcriptStyle'
-import type { SegmentRole, TranscriptSegment } from '../../../shared/api/services/telephonyQuality.service'
+import { speakerRolesTrusted, speakersSeparated, type SegmentRole, type TranscriptSegment } from '../../../shared/api/services/telephonyQuality.service'
 
 /* The call transcript as rows: who and when on the left, what was said in a bubble.
    The backend sends it as plain text, usually one "Speaker: words" line per turn, sometimes with a
@@ -30,7 +30,8 @@ function highlight(text: string, query: string): ReactNode {
 
 type ViewTurn = Turn & { role?: SegmentRole | null }
 
-/** Backend segments that carry a role become the dialogue as they are (order kept, 'unknown' never guessed). */
+/** Backend segments that carry a role become the dialogue as they are (order kept, 'unknown' never guessed).
+    The sides are made neutral afterwards when the roles cannot be trusted (see `speakerRolesTrusted`). */
 function turnsFromSegments(segments: TranscriptSegment[] | null | undefined): ViewTurn[] | null {
   if (!segments?.length || !segments.some((segment) => segment.role)) return null
   return segments.map((segment, index) => ({
@@ -45,13 +46,19 @@ function turnsFromSegments(segments: TranscriptSegment[] | null | undefined): Vi
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length
 
-/** Transcript card body: talk share, search, copy, and the dialogue itself. */
-export function TranscriptView({ transcript, segments, sellerName, customerName, compact }: { transcript: string; segments?: TranscriptSegment[] | null; sellerName: string | null; customerName: string | null; compact?: boolean }) {
+/** Transcript card body: talk share, search, copy, and the dialogue itself.
+    `speakerSeparation` is the backend's speaker_separation: when the audio was not separated, or no roles came back,
+    the speakers get neutral labels ("1-speaker") and nobody is called operator or customer. */
+export function TranscriptView({ transcript, segments, speakerSeparation, sellerName, customerName, compact }: { transcript: string; segments?: TranscriptSegment[] | null; speakerSeparation?: string | null; sellerName: string | null; customerName: string | null; compact?: boolean }) {
   const { t } = useLocale()
   const [query, setQuery] = useState('')
   const [copied, setCopied] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const turns = useMemo<ViewTurn[]>(() => turnsFromSegments(segments) ?? parseTranscript(transcript, sellerName, customerName), [segments, transcript, sellerName, customerName])
+  const trusted = speakerRolesTrusted(speakerSeparation, segments)
+  const turns = useMemo<ViewTurn[]>(() => {
+    const base = turnsFromSegments(segments) ?? parseTranscript(transcript, sellerName, customerName)
+    return trusted ? base : neutralSides(base)
+  }, [segments, transcript, sellerName, customerName, trusted])
   const dialogue = turns.some((turn) => turn.speaker || turn.role)
 
   const share = useMemo(() => {
@@ -74,8 +81,13 @@ export function TranscriptView({ transcript, segments, sellerName, customerName,
 
   const sellerLabel = t('transcript.seller', 'Seller')
   const clientLabel = t('transcript.client', 'Client')
-  const numbers = useMemo(() => speakerNumbers(turns.map((turn) => turn.speaker)), [turns])
+  const numbers = useMemo(() => (trusted ? speakerNumbers : neutralSpeakerNumbers)(turns.map((turn) => turn.speaker)), [turns, trusted])
   const labelOf = (turn: ViewTurn) => {
+    if (!trusted) {
+      const number = turn.speaker ? numbers.get(turn.speaker) : undefined
+      if (number !== undefined) return t('transcript.speaker_n', '{{n}}-speaker', { n: number })
+      return turn.role === 'unknown' ? t('transcript.role.unknown', 'Conversation') : null
+    }
     if (turn.role === 'operator') return t('transcript.role.operator', 'Operator')
     if (turn.role === 'customer') return t('transcript.role.customer', 'Customer')
     if (turn.role === 'unknown') return t('transcript.role.unknown', 'Conversation')
@@ -86,6 +98,14 @@ export function TranscriptView({ transcript, segments, sellerName, customerName,
 
   return (
     <div className="space-y-3">
+      {!trusted ? (
+        <p className="flex items-center gap-1.5 text-[11.5px] text-[var(--muted)]">
+          <Info size={12} className="shrink-0" />
+          {speakersSeparated(speakerSeparation) === true
+            ? t('transcript.roles_missing', 'Speaker roles are not known for this recording')
+            : t('transcript.not_separated', 'Speakers are not separated for this recording')}
+        </p>
+      ) : null}
       {share ? (
         <div>
           <div className="mb-1.5 flex items-center justify-between text-[11.5px] font-semibold">

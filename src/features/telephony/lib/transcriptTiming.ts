@@ -1,5 +1,5 @@
 import type { SegmentRole, TranscriptSegment } from '../../../shared/api/services/telephonyQuality.service'
-import { resolveSides, sideOf, type Turn } from './transcriptParse'
+import type { Turn } from './transcriptParse'
 
 /* Puts the transcript on the audio's clock so the page can follow the recording word by word.
    Best case the backend sends segments with exact start/end (and maybe per-word) times: those are used
@@ -81,18 +81,18 @@ function spread(text: string, from: number, to: number): TimedWord[] {
 export const ROLE_SIDE: Record<SegmentRole, Turn['side']> = { operator: 'seller', customer: 'client', unknown: 'other' }
 
 /** Segments that already carry their own times: exact, no guessing beyond the words inside a segment
-    (spread over the segment's own span when the backend gives no per-word times). */
-export function timeSegments(segments: TranscriptSegment[], sellerName: string | null, customerName: string | null, duration: number): TimedTurn[] {
-  const turns = segments.map((segment, index): TimedTurn => {
+    (spread over the segment's own span when the backend gives no per-word times).
+    Sides come only from the backend's roles, and only when `trustRoles` (separated audio with roles returned):
+    otherwise every line stays neutral, the operator / customer is never guessed from labels or order. */
+export function timeSegments(segments: TranscriptSegment[], duration: number, trustRoles: boolean): TimedTurn[] {
+  return segments.map((segment, index): TimedTurn => {
     const next = segments[index + 1]?.start
     const guess = segment.start + Math.max(0.5, (segment.text.length + 1) * SECONDS_PER_CHAR)
     const end = segment.end !== null && segment.end > segment.start ? segment.end : Math.min(guess, next ?? Math.max(duration, guess))
     const words = segment.words?.length ? segment.words : spread(segment.text, segment.start, end)
-    const side = segment.role ? ROLE_SIDE[segment.role] : segment.speaker ? sideOf(segment.speaker, sellerName, customerName) : null
-    return { id: index, speaker: segment.speaker, role: segment.role, side: side ?? 'other', time: null, text: segment.text, start: segment.start, end, words }
+    const side = trustRoles && segment.role ? ROLE_SIDE[segment.role] : 'other'
+    return { id: index, speaker: segment.speaker, role: segment.role, side, time: null, text: segment.text, start: segment.start, end, words }
   })
-  // Roles from the backend are final ('unknown' stays unknown); only unlabelled generic speakers get paired up.
-  return turns.some((turn) => turn.role) ? turns : resolveSides(turns)
 }
 
 /** Which turn and word are being said at `time` (-1 when before the first or between nothing).

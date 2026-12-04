@@ -157,13 +157,9 @@ function buildCustomerFormData(
     }
   })
 
+  // Only `status`: the legacy `customer_status` is still accepted, but sending both risks conflicting values.
   if (normalizedStatus) {
     formData.append('status', normalizedStatus)
-
-    // Some CRM update endpoints still expect the legacy field name on edit.
-    if (mode === 'edit') {
-      formData.append('customer_status', normalizedStatus)
-    }
   }
 
   if (isRejectedStatus(normalizedStatus) && values.rejection_reason.trim()) {
@@ -626,7 +622,10 @@ function CrmWorkspace({ view }: { view: CrmPageView }) {
     }
   }, [dateEnd, dateStart, pageSize, platformFilter, search, selectedPeriod, statusFilters, tablePage])
 
-  const dashboardQuery = useAsyncData(() => crmService.dashboardWithAllCustomers(), [])
+  /* Inbound /crm overview = "Savdo paneli" (task #667): every block comes from GET /crm/dashboard/summary?period=N,
+     so that page does not page through the whole customer base. */
+  const isSalesPanel = view === 'overview' && crmKind !== 'outbound'
+  const dashboardQuery = useAsyncData(() => crmService.dashboardWithAllCustomers(), [], { enabled: !isSalesPanel })
   const statusesQuery = useAsyncData(() => crmService.dynamicStatuses(), [])
   const summaryQuery = useAsyncData(() => crmService.summaryStats(), [])
   const statusSummaryQuery = useAsyncData(() => crmService.statusSummary(), [])
@@ -657,10 +656,9 @@ function CrmWorkspace({ view }: { view: CrmPageView }) {
 
   const statusMetaMap = useMemo(() => buildNormalizedStatusMetaMap(statusOptions), [statusOptions])
 
-  /* Inbound /crm overview = "Savdo paneli" (task #667): every block follows the 7/30/90-day switch. */
+  // Every block of the sales panel follows the 7/30/90-day switch (one request per period).
   const [panelPeriod, setPanelPeriod] = useState<PanelPeriod>(30)
-  const isSalesPanel = view === 'overview' && crmKind !== 'outbound'
-  const salesPanel = useSalesPanel(dashboardQuery.data?.customers ?? emptyCustomers, statusOptions, panelPeriod, isSalesPanel)
+  const salesPanel = useSalesPanel(panelPeriod, isSalesPanel)
   // AI call grades for the dashboard: same period as the panel; call quality is CEO-only (/call-quality route).
   const canCallAnalytics = isSalesPanel && hasPermission('ceo')
   const callAnalyticsQuery = useAsyncData(async () => {
@@ -1068,20 +1066,27 @@ function CrmWorkspace({ view }: { view: CrmPageView }) {
   const { ask: askRejectionReason, request: rejectionRequest, resolve: resolveRejection } = useRejectionReason()
   const [rejectionError, setRejectionError] = useState<string | null>(null)
 
-  async function handleInlineStatusChange(customer: CustomerSummary, nextStatus: string): Promise<boolean> {
+  /** Resolves to the lead as saved (shown in the row and the open card), or null when cancelled / failed. */
+  async function handleInlineStatusChange(customer: CustomerSummary, nextStatus: string): Promise<CustomerSummary | null> {
     const previous = customer
     // Rejecting a lead always needs the reason why.
     let rejectionReason: string | null = null
     if (isRejectedStatus(nextStatus) && !isRejectedStatus(customer.status)) {
       rejectionReason = await askRejectionReason(getCustomerDisplayName(customer))
-      if (!rejectionReason) return false
+      if (!rejectionReason) return null
     }
+    // Only `status` (+ the reason): never a second, possibly conflicting `customer_status`.
     const formData = new FormData()
     formData.append('status', nextStatus)
-    formData.append('customer_status', nextStatus)
     if (rejectionReason) formData.append('rejection_reason', rejectionReason)
+    // The actor stays unknown until the backend answers; the card reloads the stored values.
+    const saved: CustomerSummary = rejectionReason
+      ? { ...customer, status: nextStatus, rejection_reason: rejectionReason, rejected_at: new Date().toISOString(), rejected_by: null, rejected_by_name: null }
+      : isRejectedStatus(nextStatus)
+        ? { ...customer, status: nextStatus }
+        : { ...customer, status: nextStatus, rejection_reason: null, rejected_at: null, rejected_by: null, rejected_by_name: null }
     setSavingStatusId(customer.id)
-    syncCustomerInUi({ ...customer, status: nextStatus, ...(rejectionReason ? { rejection_reason: rejectionReason, rejected_at: new Date().toISOString() } : {}) })
+    syncCustomerInUi(saved)
     try {
       await crmService.patchCustomer(customer.id, formData)
       showToast({
@@ -1097,8 +1102,9 @@ function CrmWorkspace({ view }: { view: CrmPageView }) {
         statusSummaryQuery.refetch(),
         ...(selectedPeriod ? [periodReportQuery.refetch()] : []),
         ...(selectedStatusFilterValues.length > 0 ? [selectedStatusCustomersQuery.refetch()] : []),
+        ...(isSalesPanel ? [salesPanel.refetch()] : []),
       ])
-      return true
+      return saved
     } catch (error) {
       syncCustomerInUi(previous)
       showToast({
@@ -1106,7 +1112,7 @@ function CrmWorkspace({ view }: { view: CrmPageView }) {
         description: getCustomerActionErrorMessage(error, t),
         tone: 'error',
       })
-      return false
+      return null
     } finally {
       setSavingStatusId(null)
     }
@@ -1162,7 +1168,7 @@ function CrmWorkspace({ view }: { view: CrmPageView }) {
       setIsFormOpen(false)
       setAudioFile(null)
       await Promise.allSettled([
-        dashboardQuery.refetch(),
+        ...(isSalesPanel ? [salesPanel.refetch()] : [dashboardQuery.refetch()]),
         summaryQuery.refetch(),
         statusesQuery.refetch(),
       ])
@@ -1312,8 +1318,10 @@ function CrmWorkspace({ view }: { view: CrmPageView }) {
         {isSalesPanel ? (
           <SalesPanel
             summary={salesPanel.summary}
-            loading={dashboardQuery.isLoading}
-            managersLoaded={salesPanel.managersLoaded}
+            loading={salesPanel.loading}
+            stale={salesPanel.stale}
+            failed={salesPanel.failed}
+            onRetry={() => void salesPanel.refetch()}
             callAnalytics={callAnalytics}
             callActivity={callActivity}
             period={panelPeriod}
@@ -1324,8 +1332,14 @@ function CrmWorkspace({ view }: { view: CrmPageView }) {
               return { label: meta?.label ?? localizeStatus(raw, raw.replace(/_/g, ' ')), color: meta?.color ?? '#8A90A2' }
             }}
             onOpenCustomer={(customerId) => {
-              const match = (dashboardQuery.data?.customers ?? emptyCustomers).find((customer) => customer.id === customerId)
-              if (match) setDetailCustomer(match)
+              // The panel lists leads from the summary only; the card loads the lead itself.
+              void crmService.detail(customerId)
+                .then((customer) => setDetailCustomer(customer))
+                .catch((error: unknown) => showToast({
+                  title: getCustomerUnavailableTitle(t),
+                  description: getCustomerActionErrorMessage(error, t),
+                  tone: 'error',
+                }))
             }}
             onFocusStatus={(statusKey) => {
               const match = statusOptions.find((option) => normalizeStatusKey(option.value) === normalizeStatusKey(statusKey))
@@ -1421,11 +1435,14 @@ function CrmWorkspace({ view }: { view: CrmPageView }) {
       header: t('customers.table.status', 'Status'),
       width: 210,
       sortValue: (row) => row.status,
-      exportValue: (row) => statusMetaFor(row.status).label,
+      exportValue: (row) => {
+        const label = statusMetaFor(row.status).label
+        const reason = isRejectedStatus(row.status) ? row.rejection_reason?.trim() : ''
+        return reason ? `${label}: ${reason}` : label
+      },
       render: (row) => {
         const meta = statusMetaFor(row.status)
-        if (!canEditCustomer) return <StatusPill label={meta.label} color={meta.color} icon={meta.icon} />
-        return (
+        const control = canEditCustomer ? (
           <StatusSelect
             current={row.status}
             label={meta.label}
@@ -1436,6 +1453,15 @@ function CrmWorkspace({ view }: { view: CrmPageView }) {
             title={t('customers.table.change_status', 'Change status')}
             onChange={(next) => void handleInlineStatusChange(row, next)}
           />
+        ) : <StatusPill label={meta.label} color={meta.color} icon={meta.icon} />
+        const reason = isRejectedStatus(row.status) ? row.rejection_reason?.trim() : ''
+        if (!reason) return control
+        // Rejected leads: why, as a muted second line (full text on hover).
+        return (
+          <span className="flex max-w-full min-w-0 flex-col items-start gap-0.5">
+            {control}
+            <span className="block max-w-full truncate text-[11px] leading-[14px] text-[var(--muted)]" title={reason}>{reason}</span>
+          </span>
         )
       },
     },

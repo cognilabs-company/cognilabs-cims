@@ -130,6 +130,28 @@ export function formatDayShort(locale: AppLocale, dateKey: string) {
   return new Intl.DateTimeFormat(INTL[locale], { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(utcDate(dateKey))
 }
 
+/* ── API timestamps ── */
+
+/**
+ * An API timestamp as epoch ms (NaN when missing or invalid). Values with a zone ("…Z", "…+05:00") are exact;
+ * zoneless ones ("2026-11-20T05:00:00") are UTC, never browser-local.
+ */
+export function parseApiInstant(value: string | null | undefined): number {
+  const text = (value ?? '').trim()
+  if (!text) return Number.NaN
+  const zoned = /(z|[+-]\d{2}:?\d{2})$/i.test(text)
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(text)
+  return Date.parse(zoned || dateOnly ? text : `${text.replace(' ', 'T')}Z`)
+}
+
+/** "2026 12 02 15:00" on the Tashkent clock (same layout as formatNumericDateTime); '—' when unknown. */
+export function formatTashkentDateTime(value: string | number | null | undefined) {
+  const ms = typeof value === 'number' ? value : parseApiInstant(value)
+  if (!Number.isFinite(ms)) return '—'
+  const wall = wallFromInstant(ms)
+  return `${wall.date.replace(/-/g, ' ')} ${formatClock(wall)}`
+}
+
 /** Remaining time split into parts, e.g. { days: 1, hours: 2, minutes: 5 }. */
 export function remainingParts(target: number, now: number) {
   const total = Math.max(0, Math.round((target - now) / MINUTE))

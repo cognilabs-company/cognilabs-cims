@@ -1,9 +1,12 @@
 export type ApiMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
+export type ApiQueryValue = string | number | boolean | undefined | null
+
 export type ApiRequestOptions = {
   path: string
   method?: ApiMethod
-  query?: Record<string, string | number | boolean | undefined | null>
+  /** An array value is sent as repeated keys: `?project_ids=13&project_ids=20`. */
+  query?: Record<string, ApiQueryValue | readonly ApiQueryValue[]>
   body?: BodyInit | FormData | Record<string, unknown> | undefined
   headers?: Record<string, string>
   auth?: boolean
@@ -155,7 +158,10 @@ export type CustomerSummary = {
   /** Won deal amount in so'm (task #667). */
   deal_amount?: number | string | null
   rejected_at?: string | null
+  /** User id of whoever rejected the lead; null for historical records without a known actor. */
   rejected_by?: number | null
+  /** Display name of that user; null when the actor is unknown (never guess one). */
+  rejected_by_name?: string | null
 }
 
 export type PaymentItem = {

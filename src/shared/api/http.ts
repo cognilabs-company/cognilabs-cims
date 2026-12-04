@@ -1,12 +1,12 @@
 import { env } from '../config/env'
 import { clearSession, getAccessToken, getRefreshToken, isMemorySession, renewMemorySession, setSessionTokens } from '../lib/session'
-import type { ApiRequestOptions, ApiResponseError, TokenResponse } from './types'
+import type { ApiQueryValue, ApiRequestOptions, ApiResponseError, TokenResponse } from './types'
 
 const defaultHeaders: HeadersInit = {
   Accept: 'application/json',
 }
 
-function buildUrl(path: string, query?: Record<string, string | number | boolean | undefined | null>) {
+function buildUrl(path: string, query?: Record<string, ApiQueryValue | readonly ApiQueryValue[]>) {
   const apiBase = env.apiBaseUrl.replace(/\/$/, '')
   const isAbsolutePath = /^https?:\/\//i.test(path)
   const urlBase = apiBase.startsWith('http') ? apiBase : window.location.origin
@@ -17,13 +17,14 @@ function buildUrl(path: string, query?: Record<string, string | number | boolean
     return url.toString()
   }
 
-  
+  const filled = (value: ApiQueryValue): value is string | number | boolean => value !== undefined && value !== null && value !== ''
   Object.entries(query).forEach(([key, value]) => {
-    if (value === undefined || value === null || value === '') {
+    if (Array.isArray(value)) {
+      // Repeated keys (FastAPI list parameters).
+      value.filter(filled).forEach((item) => url.searchParams.append(key, String(item)))
       return
     }
-
-    url.searchParams.set(key, String(value))
+    if (filled(value as ApiQueryValue)) url.searchParams.set(key, String(value))
   })
 
   return url.toString()
