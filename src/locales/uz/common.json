@@ -3812,5 +3812,12 @@
   "calendar.task.open": "Vazifani ochish",
   "calendar.task.gone": "Bu vazifa endi mavjud emas",
   "calendar.task.open_failed": "Vazifani ochib bo‘lmadi",
-  "calendar.task.open_failed_text": "Uni doskasida ochib ko‘ring."
+  "calendar.task.open_failed_text": "Uni doskasida ochib ko‘ring.",
+  "app.update.eyebrow": "Yangilanish",
+  "app.update.title": "Ilova yangilandi. Sahifani qayta yuklang.",
+  "app.update.text": "Sahifa ochiq turganda yangi versiya chiqdi.",
+  "app.error.eyebrow": "Ilova xatosi",
+  "app.error.title": "Nimadir noto‘g‘ri ketdi",
+  "app.error.unexpected": "Kutilmagan xato",
+  "app.reload": "Sahifani qayta yuklash"
 }

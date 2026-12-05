@@ -3812,5 +3812,12 @@
   "calendar.task.open": "Открыть задачу",
   "calendar.task.gone": "Этой задачи больше нет",
   "calendar.task.open_failed": "Не удалось открыть задачу",
-  "calendar.task.open_failed_text": "Попробуйте открыть её на доске."
+  "calendar.task.open_failed_text": "Попробуйте открыть её на доске.",
+  "app.update.eyebrow": "Обновление",
+  "app.update.title": "Приложение обновилось. Перезагрузите страницу.",
+  "app.update.text": "Пока страница была открыта, вышла новая версия.",
+  "app.error.eyebrow": "Ошибка приложения",
+  "app.error.title": "Что-то пошло не так",
+  "app.error.unexpected": "Непредвиденная ошибка",
+  "app.reload": "Перезагрузить страницу"
 }

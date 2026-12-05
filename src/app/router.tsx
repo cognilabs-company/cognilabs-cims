@@ -8,7 +8,7 @@ import { ProtectedRoute } from '../features/auth/components/ProtectedRoute'
 import { RouterAuthBoundary } from './providers/RouterAuthBoundary'
 import { AsyncContentLoader } from '../shared/ui/async-content-loader'
 import { RouteErrorBoundary } from './RouteErrorBoundary'
-import { CHUNK_RELOAD_KEY, isDynamicImportError, tryRecoverFromChunkError } from './lib/chunkRecovery'
+import { isDynamicImportError, tryRecoverFromChunkError } from './lib/chunkRecovery'
 
 function lazyPage<T extends string>(
   loader: () => Promise<Record<T, () => ReactElement | null>>,
@@ -16,11 +16,9 @@ function lazyPage<T extends string>(
 ) {
   return lazy(async () => {
     try {
+      // The reload guard is time-based (chunkRecovery), so a success needs no reset —
+      // resetting here could loop when a part inside this page is what keeps failing.
       const module = await loader()
-
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.removeItem(CHUNK_RELOAD_KEY)
-      }
 
       return {
         default: module[exportName],

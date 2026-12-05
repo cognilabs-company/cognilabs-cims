@@ -3812,5 +3812,12 @@
   "calendar.task.open": "Open task",
   "calendar.task.gone": "This task no longer exists",
   "calendar.task.open_failed": "Could not open the task",
-  "calendar.task.open_failed_text": "Try opening it on its board."
+  "calendar.task.open_failed_text": "Try opening it on its board.",
+  "app.update.eyebrow": "App update",
+  "app.update.title": "The app was updated. Please reload this page.",
+  "app.update.text": "A new version was deployed while this page was open.",
+  "app.error.eyebrow": "Application error",
+  "app.error.title": "Something went wrong",
+  "app.error.unexpected": "Unexpected application error",
+  "app.reload": "Reload page"
 }
