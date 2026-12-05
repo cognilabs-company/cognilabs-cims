@@ -6,17 +6,43 @@ import { request } from '../http'
    Responses are not typed in the OpenAPI schema, so readers are defensive.
    ────────────────────────────────────────────────────────────── */
 
-export type CalendarSource = 'all' | 'manual' | 'crm'
-export type CalendarEventType = 'all' | 'manual' | 'recall' | 'meeting'
+export type CalendarSource = 'all' | 'manual' | 'crm' | 'task'
+export type CalendarEventType = 'all' | 'manual' | 'recall' | 'meeting' | 'task'
+/** Whose task deadlines: assigned to me, created by me, or all (CEO only). */
+export type CalendarTaskScope = 'assigned' | 'created' | 'all'
+export const CALENDAR_TASK_SCOPES: CalendarTaskScope[] = ['assigned', 'created', 'all']
 export type CalendarRecurrence = 'none' | 'daily' | 'weekly' | 'monthly'
 
 export type CalendarUser = { id: number; name: string; detail: string | null }
 
+/** A project card with a deadline, still in "To Do" (CIMS_CALENDAR_TASKS_FRONTEND.md). */
+export type CalendarTaskInfo = {
+  taskId: number
+  priority: string | null
+  columnName: string | null
+  boardId: number | null
+  boardName: string | null
+  projectId: number | null
+  projectName: string | null
+  assigneeIds: number[]
+  assigneeNames: string[]
+  assignedToMe: boolean
+  createdByMe: boolean
+}
+
+export type CalendarTaskFilters = {
+  scope: CalendarTaskScope
+  defaultScope: CalendarTaskScope
+  canViewAll: boolean
+  availableScopes: CalendarTaskScope[]
+  projects: Array<{ id: number; name: string; taskCount: number }>
+}
+
 export type CalendarApiEvent = {
   id: string
   occurrenceId: string | null
-  source: 'manual' | 'crm'
-  eventType: 'manual' | 'recall' | 'meeting'
+  source: 'manual' | 'crm' | 'task'
+  eventType: 'manual' | 'recall' | 'meeting' | 'task'
   title: string
   description: string | null
   startAt: string
@@ -33,6 +59,8 @@ export type CalendarApiEvent = {
   phone: string | null
   status: string | null
   assignedName: string | null
+  /** Only for task deadlines. */
+  task: CalendarTaskInfo | null
 }
 
 export type CalendarSettings = {
@@ -83,12 +111,57 @@ function normalizeUser(raw: unknown): CalendarUser | null {
   return { id, name: personName(user) ?? `#${id}`, detail: str(user.job_title) ?? str(user.role_name) ?? str(user.role) }
 }
 
+const ids = (raw: unknown) => (Array.isArray(raw) ? raw.map(num).filter((value): value is number => value !== null) : [])
+const isScope = (value: unknown): value is CalendarTaskScope => value === 'assigned' || value === 'created' || value === 'all'
+
+function normalizeTask(item: Dict): CalendarTaskInfo | null {
+  const taskId = num(item.task_id) ?? num(String(item.id ?? '').replace(/^task-/, ''))
+  if (taskId === null) return null
+  const assignees = Array.isArray(item.assignees) ? item.assignees : []
+  const assigneeIds = ids(item.assignee_ids)
+  return {
+    taskId,
+    priority: str(item.priority),
+    columnName: str(item.column_name),
+    boardId: num(item.board_id),
+    boardName: str(item.board_name),
+    projectId: num(item.project_id),
+    projectName: str(item.project_name),
+    assigneeIds: assigneeIds.length ? assigneeIds : ids(assignees.map((entry) => asDict(entry).id)),
+    assigneeNames: assignees.map(personName).filter((value): value is string => Boolean(value)),
+    assignedToMe: item.is_assigned_to_me === true,
+    createdByMe: item.is_created_by_me === true,
+  }
+}
+
+function normalizeTaskFilters(raw: unknown): CalendarTaskFilters | null {
+  const data = asDict(raw)
+  if (!Object.keys(data).length) return null
+  const available = Array.isArray(data.available_scopes) ? data.available_scopes.filter(isScope) : []
+  const canViewAll = data.can_view_all === true
+  const scope = isScope(data.scope) ? data.scope : isScope(data.default_scope) ? data.default_scope : 'assigned'
+  return {
+    scope,
+    defaultScope: isScope(data.default_scope) ? data.default_scope : scope,
+    canViewAll,
+    // "all" only for people who may see everything, whatever the list says.
+    availableScopes: (available.length ? available : ['assigned', 'created'] as CalendarTaskScope[]).filter((value) => value !== 'all' || canViewAll),
+    projects: (Array.isArray(data.projects) ? data.projects : [])
+      .map((entry) => {
+        const project = asDict(entry)
+        const id = num(project.id ?? project.project_id)
+        return id === null ? null : { id, name: str(project.name) ?? str(project.project_name) ?? `#${id}`, taskCount: num(project.task_count) ?? 0 }
+      })
+      .filter((project): project is { id: number; name: string; taskCount: number } => project !== null),
+  }
+}
+
 function normalizeEvent(raw: unknown): CalendarApiEvent | null {
   const item = asDict(raw)
   const start = str(item.start_at)
   if (item.id === undefined || item.id === null || !start) return null
-  const source = item.source === 'crm' ? 'crm' : 'manual'
-  const type = item.event_type === 'meeting' ? 'meeting' : item.event_type === 'recall' ? 'recall' : source === 'crm' ? 'recall' : 'manual'
+  const source = item.source === 'crm' ? 'crm' : item.source === 'task' || item.event_type === 'task' ? 'task' : 'manual'
+  const type = source === 'task' ? 'task' : item.event_type === 'meeting' ? 'meeting' : item.event_type === 'recall' ? 'recall' : source === 'crm' ? 'recall' : 'manual'
   const recurrence = item.recurrence === 'daily' || item.recurrence === 'weekly' || item.recurrence === 'monthly' ? item.recurrence : 'none'
   const participants = Array.isArray(item.participants) ? item.participants : []
   const participantIds = Array.isArray(item.participant_ids)
@@ -119,11 +192,12 @@ function normalizeEvent(raw: unknown): CalendarApiEvent | null {
     participantIds,
     participantNames: participants.map(personName).filter((value): value is string => Boolean(value)),
     createdById: num(item.created_by ?? item.created_by_id ?? asDict(creator).id),
-    createdByName: personName(creator) ?? str(item.created_by_name),
+    createdByName: personName(creator) ?? str(item.created_by_name) ?? str(item.creator_name),
     customerId: num(item.customer_id),
     phone: str(item.phone_number),
     status: str(item.status_label) ?? str(item.status),
     assignedName: personName(assigned) ?? str(item.assigned_user_name) ?? str(item.assigned_to_name),
+    task: source === 'task' ? normalizeTask(item) : null,
   }
 }
 
@@ -151,8 +225,20 @@ export const calendarService = {
     return normalizeSettings(await request<unknown>({ path: '/calendar/settings', method: 'PATCH', body: patch }))
   },
 
-  /** Manual + CRM items between two days (YYYY-MM-DD, inclusive). */
-  async events(params: { dateFrom: string; dateTo: string; source?: CalendarSource; eventType?: CalendarEventType; userId?: number | null; search?: string }) {
+  /**
+   * Manual, CRM and task-deadline items between two days (YYYY-MM-DD, inclusive), plus the task filter
+   * state the server applied. `taskScope` / `projectId` narrow only the task items.
+   */
+  async events(params: {
+    dateFrom: string
+    dateTo: string
+    source?: CalendarSource
+    eventType?: CalendarEventType
+    userId?: number | null
+    search?: string
+    taskScope?: CalendarTaskScope | null
+    projectId?: number | null
+  }) {
     const raw = await request<unknown>({
       path: '/calendar/events',
       query: {
@@ -161,10 +247,21 @@ export const calendarService = {
         source: params.source ?? 'all',
         event_type: params.eventType ?? 'all',
         user_id: params.userId ?? undefined,
-        search: params.search?.trim() || undefined,
+        search: params.search?.trim().slice(0, 255) || undefined,
+        task_scope: params.taskScope ?? undefined,
+        project_id: params.projectId ?? undefined,
       },
     })
-    return listOf(raw).map(normalizeEvent).filter((event): event is CalendarApiEvent => event !== null)
+    return {
+      items: listOf(raw).map(normalizeEvent).filter((event): event is CalendarApiEvent => event !== null),
+      taskFilters: normalizeTaskFilters(asDict(raw).task_filters),
+    }
+  },
+
+  /** Effective task scope, the scopes this user may pick and the projects they can see. */
+  async taskFilters(scope?: CalendarTaskScope | null) {
+    const raw = await request<unknown>({ path: '/calendar/task-filters', query: { task_scope: scope ?? undefined } })
+    return normalizeTaskFilters(asDict(raw).task_filters ?? raw)
   },
 
   async event(id: string) {

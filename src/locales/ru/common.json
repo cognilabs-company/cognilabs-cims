@@ -3795,5 +3795,22 @@
   "crm.panel.quality.empty": "В ответе нет проверок качества данных.",
   "crm.panel.quality.no_industry": "Лиды без указанной сферы",
   "crm.panel.quality.no_source": "Лиды без источника",
-  "crm.panel.quality.platforms_plain": "Платформа записана по-разному"
+  "crm.panel.quality.platforms_plain": "Платформа записана по-разному",
+  "calendar.task.scope": "Сроки задач",
+  "calendar.task.scope.assigned": "Назначены мне",
+  "calendar.task.scope.created": "Созданы мной",
+  "calendar.task.scope.all": "Все задачи",
+  "calendar.task.project": "Проект задач",
+  "calendar.task.project_any": "Все проекты",
+  "calendar.task.no_projects": "Нет проектов",
+  "calendar.task.count": "Сроков задач: {{count}}",
+  "calendar.task.deadline": "Срок",
+  "calendar.task.due_at": "Срок: {{time}}",
+  "calendar.task.board": "Доска",
+  "calendar.task.priority": "Приоритет",
+  "calendar.task.assignees": "Исполнители",
+  "calendar.task.open": "Открыть задачу",
+  "calendar.task.gone": "Этой задачи больше нет",
+  "calendar.task.open_failed": "Не удалось открыть задачу",
+  "calendar.task.open_failed_text": "Попробуйте открыть её на доске."
 }

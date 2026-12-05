@@ -3795,5 +3795,22 @@
   "crm.panel.quality.empty": "The answer has no data-quality checks.",
   "crm.panel.quality.no_industry": "Leads without an industry",
   "crm.panel.quality.no_source": "Leads without a source",
-  "crm.panel.quality.platforms_plain": "Platform written differently"
+  "crm.panel.quality.platforms_plain": "Platform written differently",
+  "calendar.task.scope": "Task deadlines",
+  "calendar.task.scope.assigned": "Assigned to me",
+  "calendar.task.scope.created": "Created by me",
+  "calendar.task.scope.all": "All tasks",
+  "calendar.task.project": "Task project",
+  "calendar.task.project_any": "All projects",
+  "calendar.task.no_projects": "No projects",
+  "calendar.task.count": "{{count}} task deadlines",
+  "calendar.task.deadline": "Deadline",
+  "calendar.task.due_at": "Due {{time}}",
+  "calendar.task.board": "Board",
+  "calendar.task.priority": "Priority",
+  "calendar.task.assignees": "Assignees",
+  "calendar.task.open": "Open task",
+  "calendar.task.gone": "This task no longer exists",
+  "calendar.task.open_failed": "Could not open the task",
+  "calendar.task.open_failed_text": "Try opening it on its board."
 }

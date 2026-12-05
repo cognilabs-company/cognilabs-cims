@@ -3795,5 +3795,22 @@
   "crm.panel.quality.empty": "Javobda ma'lumot sifati tekshiruvlari yo'q.",
   "crm.panel.quality.no_industry": "Sohasi ko'rsatilmagan lidlar",
   "crm.panel.quality.no_source": "Manbasi ko'rsatilmagan lidlar",
-  "crm.panel.quality.platforms_plain": "«Platforma» bir xil emas"
+  "crm.panel.quality.platforms_plain": "«Platforma» bir xil emas",
+  "calendar.task.scope": "Vazifa muddatlari",
+  "calendar.task.scope.assigned": "Menga biriktirilgan",
+  "calendar.task.scope.created": "Men yaratgan",
+  "calendar.task.scope.all": "Barcha vazifalar",
+  "calendar.task.project": "Vazifa loyihasi",
+  "calendar.task.project_any": "Barcha loyihalar",
+  "calendar.task.no_projects": "Loyiha yo‘q",
+  "calendar.task.count": "{{count}} ta vazifa muddati",
+  "calendar.task.deadline": "Muddat",
+  "calendar.task.due_at": "Muddat: {{time}}",
+  "calendar.task.board": "Doska",
+  "calendar.task.priority": "Muhimlik",
+  "calendar.task.assignees": "Ijrochilar",
+  "calendar.task.open": "Vazifani ochish",
+  "calendar.task.gone": "Bu vazifa endi mavjud emas",
+  "calendar.task.open_failed": "Vazifani ochib bo‘lmadi",
+  "calendar.task.open_failed_text": "Uni doskasida ochib ko‘ring."
 }

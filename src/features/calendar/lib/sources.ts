@@ -1,22 +1,28 @@
-import { calendarService, type CalendarApiEvent } from '../../../shared/api/services/calendar.service'
+import { calendarService, type CalendarApiEvent, type CalendarTaskScope } from '../../../shared/api/services/calendar.service'
 import { crmService } from '../../../shared/api/services/crm.service'
 import { getCustomerDisplayName } from '../../../shared/lib/customer-display'
 import { telephonyService } from '../../../shared/api/services/telephony.service'
 import { statusLabel } from '../../telephony/components/telephonyFormat'
-import { projectsService } from '../../../shared/api/services/projects.service'
 import { updateTrackingService } from '../../../shared/api/services/updateTracking.service'
 import { dayOf } from './dates'
 import { KIND_COLORS, type CalEvent } from './types'
 
-/** Manual events and CRM recalls / meetings from the backend calendar, in a day range. */
-export async function loadCalendarEvents(params: { dateFrom: string; dateTo: string; userId: number | null; search: string }): Promise<CalEvent[]> {
-  const items = await calendarService.events({ dateFrom: params.dateFrom, dateTo: params.dateTo, userId: params.userId, search: params.search })
-  return items.map(apiToEvent)
+/** Manual events, CRM recalls / meetings and task deadlines from the backend calendar, in a day range. */
+export async function loadCalendarEvents(params: {
+  dateFrom: string
+  dateTo: string
+  userId: number | null
+  search: string
+  taskScope: CalendarTaskScope | null
+  projectId: number | null
+}) {
+  const { items, taskFilters } = await calendarService.events(params)
+  return { events: items.map(apiToEvent), taskFilters }
 }
 
 export function apiToEvent(item: CalendarApiEvent): CalEvent {
-  const kind = item.source === 'crm' ? (item.eventType === 'meeting' ? 'meeting' : 'recall') : 'manual'
-  return {
+  const kind = item.source === 'task' ? 'task' : item.source === 'crm' ? (item.eventType === 'meeting' ? 'meeting' : 'recall') : 'manual'
+  const base: CalEvent = {
     id: `${kind}:${item.occurrenceId ?? `${item.id}:${item.startAt}`}`,
     kind,
     title: item.title,
@@ -25,6 +31,27 @@ export function apiToEvent(item: CalendarApiEvent): CalEvent {
     allDay: item.allDay,
     color: KIND_COLORS[kind],
     note: item.description,
+    createdById: item.createdById,
+    createdByName: item.createdByName,
+  }
+  if (kind === 'task') {
+    // Not a calendar event: no baseId, so it can never be edited or deleted from here.
+    const task = item.task
+    return {
+      ...base,
+      taskId: task?.taskId,
+      projectId: task?.projectId ?? undefined,
+      projectName: task?.projectName ?? undefined,
+      boardId: task?.boardId ?? undefined,
+      boardName: task?.boardName ?? undefined,
+      columnName: task?.columnName ?? undefined,
+      priority: task?.priority ?? null,
+      assigneeIds: task?.assigneeIds ?? [],
+      assigneeNames: task?.assigneeNames ?? [],
+    }
+  }
+  return {
+    ...base,
     customerId: item.customerId ?? undefined,
     status: item.status,
     phone: item.phone,
@@ -35,30 +62,7 @@ export function apiToEvent(item: CalendarApiEvent): CalEvent {
     reminder: item.reminderEnabled,
     participantIds: item.participantIds,
     participantNames: item.participantNames,
-    createdById: item.createdById,
-    createdByName: item.createdByName,
   }
-}
-
-/** The user's open project cards that have a deadline. */
-export async function loadTasks(userId: number): Promise<CalEvent[]> {
-  const { cards } = await projectsService.listUserOpenCards(userId)
-  return cards
-    .filter((card) => card.due_date && !card.completed_at && !Number.isNaN(new Date(card.due_date).getTime()))
-    .map((card) => ({
-      id: `task:${card.id}`,
-      kind: 'task' as const,
-      title: card.title,
-      start: card.due_date!,
-      end: null,
-      allDay: false,
-      color: KIND_COLORS.task,
-      boardId: card.board_id,
-      projectName: card.project_name,
-      boardName: card.board_name,
-      columnName: card.column_name,
-      priority: card.priority ?? null,
-    }))
 }
 
 /** Holidays and short working days in a date range (YYYY-MM-DD). */

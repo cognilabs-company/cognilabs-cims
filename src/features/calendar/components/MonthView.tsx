@@ -1,7 +1,8 @@
 import { useLocale } from '../../../app/hooks/useLocale'
+import { KindIcon } from './kinds'
 import { cn } from '../../../shared/lib/cn'
 import { toDayString, weekdaysShort } from '../lib/dates'
-import type { CalEvent } from '../lib/types'
+import { KIND_COLORS, type CalEvent } from '../lib/types'
 import { EventChip } from './EventChip'
 
 type Props = {
@@ -20,7 +21,10 @@ type Props = {
 
 const MAX_CHIPS = 3
 
-/** Month grid: day number, up to three events, "+N more"; holidays and short days tint the cell. */
+/**
+ * Month grid: day number, up to three events, "+N more"; holidays and short days tint the cell.
+ * Task deadlines are a count badge by the day number — the day panel lists them in deadline order.
+ */
 export function MonthView({ days, month, byDay, today, selectedDay, selectedEventId, slide, gridKey, onSelectDay, onOpenEvent, onCreate }: Props) {
   const { t } = useLocale()
   return (
@@ -36,7 +40,8 @@ export function MonthView({ days, month, byDay, today, selectedDay, selectedEven
           const day = toDayString(date)
           const events = byDay.get(day) ?? []
           const dayType = events.find((event) => event.kind === 'holiday') ?? events.find((event) => event.kind === 'short_day')
-          const timed = events.filter((event) => event.kind !== 'holiday' && event.kind !== 'short_day')
+          const timed = events.filter((event) => event.kind !== 'holiday' && event.kind !== 'short_day' && event.kind !== 'task')
+          const taskCount = events.filter((event) => event.kind === 'task').length
           const inMonth = date.getMonth() === month
           const isToday = day === today
           const isSelected = day === selectedDay
@@ -61,15 +66,28 @@ export function MonthView({ days, month, byDay, today, selectedDay, selectedEven
               )}
               style={dayType ? { background: `color-mix(in srgb, ${dayType.color} ${isSelected ? 14 : 8}%, transparent)` } : undefined}
             >
-              <div className="flex items-center justify-between gap-1">
+              <div className="flex items-start justify-between gap-1">
+                {/* On a narrow phone cell the task badge drops under the day number. */}
+                <span className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5">
                 <span className={cn('grid h-[24px] min-w-[24px] place-items-center rounded-full px-1 tabular-nums', isToday ? 'bg-[var(--primary)] text-[13px] font-extrabold text-white shadow-[0_4px_10px_-4px_var(--primary)]' : 'text-[12.5px] font-semibold text-[var(--foreground)]')}>
                   {date.getDate()}
+                </span>
+                {taskCount > 0 ? (
+                  <span
+                    className="inline-flex h-[20px] shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[11px] font-bold tabular-nums"
+                    style={{ color: KIND_COLORS.task, background: `color-mix(in srgb, ${KIND_COLORS.task} 14%, transparent)` }}
+                    title={t('calendar.task.count', '{{count}} task deadlines', { count: taskCount })}
+                    aria-label={t('calendar.task.count', '{{count}} task deadlines', { count: taskCount })}
+                  >
+                    <KindIcon kind="task" size={12} />{taskCount}
+                  </span>
+                ) : null}
                 </span>
                 <button
                   type="button"
                   onClick={(event) => { event.stopPropagation(); onCreate(day) }}
                   aria-label={t('calendar.add_on_day', 'Add an event on this day')}
-                  className="grid h-5 w-5 scale-75 place-items-center rounded-full text-[var(--muted)] opacity-0 transition-[opacity,transform] group-hover/cell:scale-100 group-hover/cell:opacity-100 hover:bg-[var(--surface)] hover:text-[var(--primary)]"
+                  className="grid h-5 w-5 shrink-0 scale-75 place-items-center max-sm:hidden rounded-full text-[var(--muted)] opacity-0 transition-[opacity,transform] group-hover/cell:scale-100 group-hover/cell:opacity-100 hover:bg-[var(--surface)] hover:text-[var(--primary)]"
                 >
                   +
                 </button>

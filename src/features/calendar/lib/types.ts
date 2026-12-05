@@ -23,12 +23,16 @@ export type CalEvent = {
   // Telephony calls
   direction?: 'incoming' | 'outgoing'
   talkSeconds?: number
-  // Tasks
+  // Tasks (deadlines still in "To Do")
+  taskId?: number
+  projectId?: number
   boardId?: number
   projectName?: string
   boardName?: string
   columnName?: string
   priority?: string | null
+  assigneeIds?: number[]
+  assigneeNames?: string[]
   // Holidays / short days
   hours?: string | null
   member?: string | null

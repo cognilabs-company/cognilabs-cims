@@ -1,6 +1,8 @@
-import { ArrowSquareOutIcon, PencilSimpleIcon, PlusIcon, TrashIcon, XIcon } from '@phosphor-icons/react'
+import { ArrowSquareOutIcon, CardsIcon, PencilSimpleIcon, PlusIcon, TrashIcon, XIcon } from '@phosphor-icons/react'
+import type { ReactNode } from 'react'
 import { useLocale } from '../../../app/hooks/useLocale'
 import { cn } from '../../../shared/lib/cn'
+import { getPriorityConfig } from '../../projects/lib/format'
 import { formatPhone } from '../../telephony/components/telephonyFormat'
 import { dayParts, timeOf } from '../lib/dates'
 import { kindLabel, recurrenceLabel } from '../lib/kindLabel'
@@ -17,6 +19,9 @@ type Props = {
   onEdit: (event: CalEvent) => void
   onDelete: (event: CalEvent) => void
   onGo: (event: CalEvent) => void
+  /** Task deadlines: open the card in place. */
+  onOpenTask: (event: CalEvent) => void
+  openingTaskId: number | null
   /** Manual events: may the user change / delete them (calendar:edit / calendar:delete). */
   canEdit: boolean
   canDelete: boolean
@@ -24,9 +29,70 @@ type Props = {
 }
 
 /** Right panel: the selected event, or the selected day's agenda. */
-export function SidePanel({ day, events, selected, onOpenEvent, onCloseEvent, onCreate, onEdit, onDelete, onGo, canEdit, canDelete, canCreate }: Props) {
+type Priority = keyof ReturnType<typeof getPriorityConfig>
+const priorityOf = (value: string | null | undefined) => {
+  const config = getPriorityConfig()
+  return value && value in config ? config[value as Priority] : null
+}
+
+export function SidePanel({ day, events, selected, onOpenEvent, onCloseEvent, onCreate, onEdit, onDelete, onGo, onOpenTask, openingTaskId, canEdit, canDelete, canCreate }: Props) {
   const { t } = useLocale()
   const parts = dayParts(day)
+
+  if (selected?.kind === 'task') {
+    const priority = priorityOf(selected.priority)
+    const time = selected.allDay ? '' : timeOf(selected.start)
+    const rows: Array<[string, ReactNode]> = [
+      [t('calendar.task.deadline', 'Deadline'), `${parts.weekday}, ${parts.date}${time ? `, ${time}` : ''}`],
+      [t('calendar.field.project', 'Project'), selected.projectName],
+      [t('calendar.task.board', 'Board'), selected.boardName],
+      [t('calendar.field.status', 'Status'), selected.columnName],
+      [t('calendar.task.priority', 'Priority'), priority ? <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: priority.color }} />{priority.label}</span> : null],
+      [t('calendar.task.assignees', 'Assignees'), selected.assigneeNames?.length ? selected.assigneeNames.join(', ') : null],
+      [t('calendar.field.created_by', 'Created by'), selected.createdByName],
+    ]
+    const opening = openingTaskId !== null && openingTaskId === selected.taskId
+    return (
+      <div key={selected.id} className="cal-panel-in flex h-full flex-col">
+        <div className="flex items-start gap-3 border-b border-[var(--border-subtle)] p-4">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px]" style={{ background: `color-mix(in srgb, ${selected.color} 15%, transparent)`, color: selected.color }}>
+            <KindIcon kind="task" size={20} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[12px] font-semibold text-[var(--muted)]">{kindLabel('task', t)}</p>
+            <p className="text-[16px] leading-snug font-bold break-words text-[var(--foreground)]" data-i18n-skip="true">{selected.title}</p>
+            {time ? <p className="mt-0.5 text-[12.5px] font-semibold tabular-nums" style={{ color: selected.color }}>{t('calendar.task.due_at', 'Due {{time}}', { time })}</p> : null}
+          </div>
+          <button type="button" onClick={onCloseEvent} aria-label={t('common.close', 'Close')} className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--muted)] hover:bg-[var(--input-surface)]">
+            <XIcon size={16} />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <dl className="space-y-2.5 p-4">
+            {rows.filter(([, value]) => value).map(([label, value]) => (
+              <div key={label} className="flex gap-3 text-[13px]">
+                <dt className="w-[96px] shrink-0 text-[var(--muted)]">{label}</dt>
+                <dd className="min-w-0 font-medium break-words text-[var(--foreground)]" data-i18n-skip="true">{value}</dd>
+              </div>
+            ))}
+            {selected.note ? <p className="line-clamp-6 rounded-[12px] bg-[var(--muted-surface)] px-3 py-2.5 text-[13px] whitespace-pre-wrap text-[var(--foreground)]" data-i18n-skip="true">{selected.note.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').trim()}</p> : null}
+          </dl>
+        </div>
+        <div className="flex flex-wrap gap-2 border-t border-[var(--border-subtle)] p-4">
+          {selected.taskId ? (
+            <button type="button" onClick={() => onOpenTask(selected)} disabled={opening} className="inline-flex h-10 items-center gap-2 rounded-[11px] bg-[var(--primary)] px-4 text-[13px] font-semibold text-white hover:bg-[var(--primary-hover)] disabled:opacity-70">
+              {opening ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <CardsIcon size={16} />} {t('calendar.task.open', 'Open task')}
+            </button>
+          ) : null}
+          {selected.boardId ? (
+            <button type="button" onClick={() => onGo(selected)} className="inline-flex h-10 items-center gap-2 rounded-[11px] border border-[var(--border)] px-4 text-[13px] font-semibold text-[var(--foreground)] hover:bg-[var(--input-surface)]">
+              <ArrowSquareOutIcon size={16} /> {t('calendar.open_board', 'Open board')}
+            </button>
+          ) : null}
+        </div>
+      </div>
+    )
+  }
 
   if (selected) {
     const rows: Array<[string, string | null | undefined]> = [
@@ -42,8 +108,6 @@ export function SidePanel({ day, events, selected, onOpenEvent, onCloseEvent, on
       [t('calendar.field.assigned', 'Responsible'), selected.assignedName],
       [t('calendar.field.participants', 'Participants'), selected.participantNames?.length ? selected.participantNames.join(', ') : null],
       [t('calendar.field.created_by', 'Created by'), selected.createdByName],
-      [t('calendar.field.project', 'Project'), [selected.projectName, selected.boardName].filter(Boolean).join(' · ') || null],
-      [t('calendar.field.column', 'Column'), selected.columnName],
       [t('calendar.field.hours', 'Working hours'), selected.hours],
       [t('calendar.field.member', 'For'), selected.member],
     ]
@@ -75,11 +139,6 @@ export function SidePanel({ day, events, selected, onOpenEvent, onCloseEvent, on
           {(selected.kind === 'recall' || selected.kind === 'meeting' || selected.kind === 'call') && selected.customerId ? (
             <button type="button" onClick={() => onGo(selected)} className="inline-flex h-10 items-center gap-2 rounded-[11px] bg-[var(--primary)] px-4 text-[13px] font-semibold text-white hover:bg-[var(--primary-hover)]">
               <ArrowSquareOutIcon size={16} /> {t('calendar.open_customer', 'Open customer')}
-            </button>
-          ) : null}
-          {selected.kind === 'task' ? (
-            <button type="button" onClick={() => onGo(selected)} className="inline-flex h-10 items-center gap-2 rounded-[11px] bg-[var(--primary)] px-4 text-[13px] font-semibold text-white hover:bg-[var(--primary-hover)]">
-              <ArrowSquareOutIcon size={16} /> {t('calendar.open_board', 'Open board')}
             </button>
           ) : null}
           {selected.kind === 'manual' ? (
@@ -122,7 +181,11 @@ export function SidePanel({ day, events, selected, onOpenEvent, onCloseEvent, on
                   <span className={cn('h-8 w-1 shrink-0 rounded-full')} style={{ background: event.color }} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13.5px] font-semibold text-[var(--foreground)]" data-i18n-skip="true">{event.title}</span>
-                    <span className="block truncate text-[11.5px] text-[var(--muted)]">{[kindLabel(event.kind, t), event.status ?? event.projectName].filter(Boolean).join(' · ')}</span>
+                    <span className="block truncate text-[11.5px] text-[var(--muted)]" data-i18n-skip={event.kind === 'task' ? 'true' : undefined}>
+                      {event.kind === 'task'
+                        ? [event.projectName, event.boardName, priorityOf(event.priority)?.label].filter(Boolean).join(' · ') || kindLabel('task', t)
+                        : [kindLabel(event.kind, t), event.status].filter(Boolean).join(' · ')}
+                    </span>
                   </span>
                 </button>
               </li>

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, CaretLeftIcon, CaretRightIcon, FunnelSimpleIcon, GearSixIcon, MagnifyingGlassIcon, PlusIcon, UserIcon, XIcon } from '@phosphor-icons/react'
+import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, CaretLeftIcon, CaretRightIcon, FolderSimpleIcon, FunnelSimpleIcon, GearSixIcon, MagnifyingGlassIcon, PlusIcon, UserIcon, XIcon } from '@phosphor-icons/react'
 import { useLocale } from '../../../app/hooks/useLocale'
-import { calendarService, type CalendarUser } from '../../../shared/api/services/calendar.service'
+import { calendarService, type CalendarTaskFilters, type CalendarTaskScope, type CalendarUser } from '../../../shared/api/services/calendar.service'
+import { projectsService, type CardRecord } from '../../../shared/api/services/projects.service'
 import { useConfirm } from '../../../shared/confirm/useConfirm'
 import { cn } from '../../../shared/lib/cn'
 import { useToast } from '../../../shared/toast/useToast'
@@ -10,6 +11,7 @@ import { SelectField } from '../../../shared/ui/select-field'
 import { isProbablyEncryptedValue } from '../../../shared/lib/customer-display'
 import { formatPhone } from '../../telephony/components/telephonyFormat'
 import { useAuth } from '../../auth/hooks/useAuth'
+import { CardDetailModal } from '../../projects/components/CardDetailModal'
 import { KindIcon } from '../components/kinds'
 import { AgendaView } from '../components/AgendaView'
 import { EventDialog } from '../components/EventDialog'
@@ -19,7 +21,7 @@ import { SidePanel } from '../components/SidePanel'
 import { WeekView } from '../components/WeekView'
 import { addDays, dayOf, dayParts, joinDayTime, monthGrid, monthTitle, parseDay, tashkentToday, timeOf, toDayString, weekDays } from '../lib/dates'
 import { kindLabel } from '../lib/kindLabel'
-import { apiToEvent, loadCalendarEvents, loadCalls, loadCustomerNames, loadDayTypes, loadTasks } from '../lib/sources'
+import { apiToEvent, loadCalendarEvents, loadCalls, loadCustomerNames, loadDayTypes } from '../lib/sources'
 import { hasLocalEvents, migrateLocalEvents } from '../lib/store'
 import { KIND_COLORS, KINDS, type CalEvent, type CalendarView, type EventDraft, type EventKind } from '../lib/types'
 
@@ -65,7 +67,14 @@ function fieldErrors(error: unknown): Record<string, string> {
   return out
 }
 
-/** /calendar — events, CRM callbacks and meetings (from the calendar API), task deadlines and holidays in one calendar. */
+/** Task links open the card on its board: /projects/:id?board=…&card=… */
+function taskPath(event: CalEvent) {
+  if (!event.taskId) return null
+  if (event.projectId && event.boardId) return `/projects/${event.projectId}?board=${event.boardId}&card=${event.taskId}`
+  return event.boardId ? `/boards/${event.boardId}?card=${event.taskId}` : null
+}
+
+/** /calendar — events, CRM callbacks and meetings, task deadlines (all from the calendar API) and holidays in one calendar. */
 export function CalendarPage() {
   const { t } = useLocale()
   const { user, can } = useAuth()
@@ -96,7 +105,13 @@ export function CalendarPage() {
   const [slide, setSlide] = useState<'left' | 'right' | null>(null)
   const [events, setEvents] = useState<CalEvent[] | null>(null)
   const [eventsFailed, setEventsFailed] = useState(false)
-  const [tasks, setTasks] = useState<CalEvent[] | null>(null)
+  // Task deadlines: whose (null = the server's default for this user) and from which project.
+  const [taskScope, setTaskScope] = useState<CalendarTaskScope | null>(null)
+  const [taskProjectId, setTaskProjectId] = useState<number | null>(null)
+  const [taskOptions, setTaskOptions] = useState<CalendarTaskFilters | null>(null)
+  const [rangeTaskFilters, setRangeTaskFilters] = useState<CalendarTaskFilters | null>(null)
+  const [taskCard, setTaskCard] = useState<{ card: CardRecord; event: CalEvent } | null>(null)
+  const [openingTaskId, setOpeningTaskId] = useState<number | null>(null)
   const [dayTypes, setDayTypes] = useState<CalEvent[]>([])
   const [users, setUsers] = useState<CalendarUser[]>([])
   const [personId, setPersonId] = useState<number | null>(null)
@@ -178,25 +193,26 @@ export function CalendarPage() {
 
   useEffect(() => {
     let alive = true
-    loadCalendarEvents({ dateFrom: rangeStart, dateTo: rangeEnd, userId: personId, search: query })
-      .then((items) => {
+    loadCalendarEvents({ dateFrom: rangeStart, dateTo: rangeEnd, userId: personId, search: query, taskScope, projectId: taskProjectId })
+      .then(({ events: items, taskFilters }) => {
         if (!alive) return
         setEvents(items)
+        setRangeTaskFilters(taskFilters)
         setEventsFailed(false)
         focusOn(items)
       })
       .catch(() => { if (alive) { setEvents([]); setEventsFailed(true) } })
     return () => { alive = false }
-  }, [personId, query, rangeEnd, rangeStart, refreshKey])
+  }, [personId, query, rangeEnd, rangeStart, refreshKey, taskProjectId, taskScope])
 
-  // Task deadlines: of the person being looked at (or mine).
-  const taskOwner = personId ?? userId
+  // Scope choices and the project list for the task filters (they depend on the scope only, not on the dates).
+  const wantTasks = types.includes('task')
   useEffect(() => {
-    if (taskOwner === null) return
+    if (!wantTasks) return
     let alive = true
-    loadTasks(taskOwner).then((items) => { if (alive) setTasks(items) }).catch(() => { if (alive) setTasks([]) })
+    calendarService.taskFilters(taskScope).then((options) => { if (alive) setTaskOptions(options) }).catch(() => undefined)
     return () => { alive = false }
-  }, [taskOwner, refreshKey])
+  }, [taskScope, wantTasks])
 
   useEffect(() => {
     let alive = true
@@ -212,7 +228,7 @@ export function CalendarPage() {
     return () => { alive = false }
   }, [rangeEnd, rangeStart, refreshKey, wantCalls])
 
-  const loading = events === null || tasks === null
+  const loading = events === null
 
   // The calendar API may send CRM names encrypted: show the customer's real name from the CRM instead.
   const needsNames = canCrm && (events ?? []).some((event) => (event.kind === 'recall' || event.kind === 'meeting') && hasEncrypted(event.title))
@@ -225,9 +241,10 @@ export function CalendarPage() {
 
   const allEvents = useMemo(() => {
     const needle = query.toLowerCase()
-    // Tasks and holidays are filtered here; the server already searched its own items.
-    const local = [...(tasks ?? []), ...dayTypes, ...(wantCalls ? calls : [])].filter((event) => !needle || event.title.toLowerCase().includes(needle) || (event.phone ?? '').includes(needle))
-    const server = (events ?? []).map((event) => {
+    // Holidays and calls are filtered here; the server already searched its own items (tasks included).
+    const local = [...dayTypes, ...(wantCalls ? calls : [])].filter((event) => !needle || event.title.toLowerCase().includes(needle) || (event.phone ?? '').includes(needle))
+    // Looking at one employee: their task deadlines only.
+    const server = (events ?? []).filter((event) => event.kind !== 'task' || personId === null || (event.assigneeIds ?? []).includes(personId)).map((event) => {
       if (event.kind !== 'recall' && event.kind !== 'meeting') return event
       const phone = event.phone && !hasEncrypted(event.phone) ? event.phone : null
       if (!hasEncrypted(event.title)) return phone === event.phone ? event : { ...event, phone }
@@ -237,7 +254,7 @@ export function CalendarPage() {
       return { ...event, title: name, phone }
     })
     return [...server, ...local]
-  }, [calls, customerNames, dayTypes, events, query, t, tasks, wantCalls])
+  }, [calls, customerNames, dayTypes, events, personId, query, t, wantCalls])
 
   const typeSet = useMemo(() => new Set(types), [types])
   const visibleEvents = useMemo(() => allEvents.filter((event) => typeSet.has(event.kind)), [allEvents, typeSet])
@@ -310,7 +327,27 @@ export function CalendarPage() {
 
   function go(event: CalEvent) {
     if ((event.kind === 'recall' || event.kind === 'meeting' || event.kind === 'call') && event.customerId) navigate(`/crm/customers?customer_id=${event.customerId}`)
-    if (event.kind === 'task' && event.boardId) navigate(`/boards/${event.boardId}`)
+    const path = event.kind === 'task' ? taskPath(event) : null
+    if (path) navigate(path)
+  }
+
+  /** The task's card in place (read-only); without access to it, its board page decides. */
+  async function openTask(event: CalEvent) {
+    if (!event.taskId || openingTaskId !== null) return
+    setOpeningTaskId(event.taskId)
+    try {
+      setTaskCard({ card: await projectsService.getCard(event.taskId), event })
+    } catch (error) {
+      const status = (error as { status?: number } | null)?.status
+      showToast({
+        title: status === 404 ? t('calendar.task.gone', 'This task no longer exists') : t('calendar.task.open_failed', 'Could not open the task'),
+        description: status === 404 ? undefined : t('calendar.task.open_failed_text', 'Try opening it on its board.'),
+        tone: 'error',
+      })
+      if (status === 404) setRefreshKey((value) => value + 1)
+    } finally {
+      setOpeningTaskId(null)
+    }
   }
 
   // ── Events (server) ──────────────────────────────────────────────────────
@@ -403,12 +440,30 @@ export function CalendarPage() {
   }
 
   const isDefaultTypes = types.length === DEFAULT_TYPES.length && DEFAULT_TYPES.every((kind) => typeSet.has(kind))
-  const filtersActive = !isDefaultTypes || personId !== null || search.trim() !== ''
   function clearFilters() {
     setSearch('')
     setQuery('')
     setPersonId(null)
     setTypes(DEFAULT_TYPES)
+    setTaskScope(null)
+    setTaskProjectId(null)
+  }
+
+  const taskInfo = taskOptions ?? rangeTaskFilters
+  const scopeChoices = taskInfo?.availableScopes ?? []
+  // The choice shows at once; until one is made, the scope the server applied.
+  const shownScope: CalendarTaskScope = (taskScope && scopeChoices.includes(taskScope) ? taskScope : null) ?? rangeTaskFilters?.scope ?? taskInfo?.defaultScope ?? 'assigned'
+  const filtersActive = !isDefaultTypes || personId !== null || search.trim() !== '' || (taskScope !== null && taskScope !== taskInfo?.defaultScope) || taskProjectId !== null
+  const scopeLabels: Record<CalendarTaskScope, string> = {
+    assigned: t('calendar.task.scope.assigned', 'Assigned to me'),
+    created: t('calendar.task.scope.created', 'Created by me'),
+    all: t('calendar.task.scope.all', 'All tasks'),
+  }
+  const taskProjects = taskInfo?.projects ?? []
+  function chooseScope(value: CalendarTaskScope) {
+    setTaskScope(value)
+    // Projects differ per scope; a project that is not in the new list would hide everything.
+    setTaskProjectId(null)
   }
 
   const title = view === 'week'
@@ -554,6 +609,46 @@ export function CalendarPage() {
             ) : null}
           </span>
         </label>
+        {wantTasks ? (
+          <>
+            {scopeChoices.length > 1 ? (
+              <div className="w-full min-w-0 sm:w-auto">
+                <span className="mb-1 block px-0.5 text-[11.5px] font-semibold text-[var(--muted)]">{t('calendar.task.scope', 'Task deadlines')}</span>
+                <div role="radiogroup" aria-label={t('calendar.task.scope', 'Task deadlines')} className="grid min-h-10 grid-flow-col auto-cols-fr items-stretch gap-0.5 rounded-[11px] bg-[var(--muted-surface)] p-0.5 sm:flex sm:h-10 sm:items-center">
+                  {scopeChoices.map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={shownScope === value}
+                      onClick={() => chooseScope(value)}
+                      className={cn('min-h-9 rounded-[9px] px-1.5 py-1 text-[12px] leading-tight font-semibold transition-colors sm:h-9 sm:shrink-0 sm:px-3 sm:py-0 sm:text-[12.5px] sm:whitespace-nowrap', shownScope === value ? 'bg-[var(--card)] text-[var(--foreground)] shadow-[0_1px_3px_rgba(14,21,37,0.12)]' : 'text-[var(--muted-strong)] hover:text-[var(--foreground)]')}
+                    >
+                      {scopeLabels[value]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            <div className="w-full min-w-[200px] sm:w-[240px]">
+              <span className="mb-1 block px-0.5 text-[11.5px] font-semibold text-[var(--muted)]">{t('calendar.task.project', 'Task project')}</span>
+              <SelectField
+                searchable
+                value={taskProjectId === null ? '' : String(taskProjectId)}
+                onValueChange={(value) => setTaskProjectId(value ? Number(value) : null)}
+                options={[
+                  { value: '', label: t('calendar.task.project_any', 'All projects') },
+                  ...taskProjects.map((project) => ({ value: String(project.id), label: project.name, hint: String(project.taskCount) })),
+                  // A chosen project that left the list stays visible, so the filter can be seen and cleared.
+                  ...(taskProjectId !== null && !taskProjects.some((project) => project.id === taskProjectId) ? [{ value: String(taskProjectId), label: `#${taskProjectId}` }] : []),
+                ]}
+                leadingIcon={<FolderSimpleIcon size={15} />}
+                searchPlaceholder={t('common.search', 'Search')}
+                emptyMessage={t('calendar.task.no_projects', 'No projects')}
+              />
+            </div>
+          </>
+        ) : null}
         {filtersActive ? (
           <button type="button" onClick={clearFilters} className="inline-flex h-10 items-center gap-1.5 rounded-[11px] px-3 text-[13px] font-semibold text-[var(--muted-strong)] hover:bg-[var(--input-surface)] hover:text-[var(--foreground)]">
             <ArrowCounterClockwiseIcon size={14} /> {t('calendar.filter.reset', 'Reset')}
@@ -614,6 +709,8 @@ export function CalendarPage() {
             onEdit={(event) => void edit(event)}
             onDelete={(event) => void remove(event)}
             onGo={go}
+            onOpenTask={(event) => void openTask(event)}
+            openingTaskId={openingTaskId}
             canCreate={canCreate}
             canEdit={canEdit}
             canDelete={canDelete}
@@ -632,6 +729,17 @@ export function CalendarPage() {
         />
       ) : null}
       {settingsOpen ? <SettingsDialog onClose={() => setSettingsOpen(false)} /> : null}
+      <CardDetailModal
+        card={taskCard?.card ?? null}
+        open={taskCard !== null}
+        onClose={() => setTaskCard(null)}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        boardName={taskCard?.event.boardName}
+        projectName={taskCard?.event.projectName}
+        canEdit={false}
+        canDelete={false}
+      />
     </section>
   )
 }
